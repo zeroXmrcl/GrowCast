@@ -129,9 +129,12 @@ describe("solar view This Grow sample", () => {
         });
         assert.equal(view.range, "grow");
         assert.equal(view.sample, true);
-        assert.equal(view.grow.active, true);
+        assert.equal(view.growRangeAvailable, true);
         assert.ok(view.buckets.length > 0);
-        assert.equal(view.live.tentDevices.length, 3);
+        assert.equal(view.live.batteryCharge, "charging");
+        assert.equal(typeof view.live.houseSelfSufficiencyPct, "number");
+        assert.equal("tentDevices" in view.live, false);
+        assert.equal("houseW" in view.live, false);
         assert.equal(view.growDisabledHint, null);
     });
 });

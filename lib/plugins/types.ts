@@ -104,6 +104,12 @@ export type PluginPermissions = {
     media?: boolean;
 };
 
+/** Keys the host may emit on unauthenticated live GET and SSE. Omitted or empty means nothing. */
+export type PluginPublicLive = {
+    metrics: string[];
+    state: string[];
+};
+
 export type PluginRuntimeSpec = {
     type: PluginRuntimeType;
     entry?: string;
@@ -154,6 +160,7 @@ export type PluginManifest = {
     permissions: PluginPermissions;
     config: Record<string, PluginConfigField>;
     metrics: Record<string, PluginMetricSpec>;
+    publicLive: PluginPublicLive;
     exports?: PluginExports;
     compat?: PluginCompat;
     installer?: PluginInstallerSpec;
@@ -313,6 +320,8 @@ export type PluginHostModule = {
     meshSettings?: () => Promise<Record<string, unknown>>;
     handleAction?: (request: Request, remainder: string) => Promise<Response>;
     handlePublic?: (request: Request, remainder: string) => Promise<Response>;
+    /** Optional derived public live. The host still strips undeclared metrics and state keys. */
+    toPublicLive?: (live: PluginLiveState) => PluginLiveState | Promise<PluginLiveState>;
     onBoot?: () => Promise<void>;
     onGrowArchived?: (ctx: PluginArchiveContext) => Promise<void>;
     onGrowReset?: () => Promise<void>;

@@ -15,7 +15,7 @@ export function RangeBar({
     view: SolarViewDto;
     onChange: (range: SolarRangeId) => void;
 }) {
-    const growOff = !view.grow.active;
+    const growOff = !view.growRangeAvailable;
     return (
         <div className="gc-chips" role="tablist" aria-label="Time range">
             {RANGES.map((item) => {

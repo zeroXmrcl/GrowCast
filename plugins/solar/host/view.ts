@@ -5,35 +5,18 @@ import {
     type SolarInstantSplit,
 } from "./allocation";
 import {
-    averageWattsInBucket,
     bucketKindFor,
     daysInMsRange,
     integrateWattsToKwh,
     listBucketStarts,
     parseSolarRange,
     rangeWindowMs,
-    solarKwhValueEur,
-    tentSavings,
     type GrowCycleWindow,
     type SolarRangeId,
-    type TentSavings,
     type WattPoint,
 } from "./ranges";
+import {batteryChargeFromW, houseSelfSufficiencyPct, solarPublicStatus, type BatteryCharge, type SolarStatus} from "./public";
 import {SAMPLE_LIVE, SAMPLE_TODAY, sampleAllocation, sampleGrowCycle, sampleHourlySeries, SAMPLE_NOW_MS, SAMPLE_TIMEZONE} from "./sample";
-
-export type TentDeviceLoad = {
-    name: string;
-    label: string;
-    kind: string;
-    watts: number | null;
-};
-
-export type SolarPublicFlags = {
-    pv: boolean;
-    battery: boolean;
-    grid: boolean;
-    tentShare: boolean;
-};
 
 export type SolarTotals = {
     pvKwh: number | null;
@@ -49,15 +32,26 @@ export type SolarTotals = {
     gridExportKwh: number | null;
 };
 
-export type SolarBucket = {
+export type SolarPublicTotals = {
+    pvKwh: number | null;
+    tentKwh: number | null;
+};
+
+export type SolarPublicBucket = {
     t: string;
+    pvKwh: number | null;
+    tentKwh: number | null;
+};
+
+export type SolarPublicLive = {
+    pvW: number | null;
+    batterySoc: number | null;
+    batteryCharge: BatteryCharge | null;
+    tentW: number | null;
     tentFromPvW: number | null;
     tentFromBatteryW: number | null;
     tentFromGridW: number | null;
-    houseOtherFromSolarW: number | null;
-    houseOtherFromGridW: number | null;
-    pvW: number | null;
-    batterySoc: number | null;
+    houseSelfSufficiencyPct: number | null;
 };
 
 export type SolarViewDto = {
@@ -66,30 +60,12 @@ export type SolarViewDto = {
     timezone: string;
     updatedAt: string | null;
     stale: boolean;
-    grow: GrowCycleWindow;
-    public: SolarPublicFlags;
-    live: {
-        pvW: number | null;
-        batteryW: number | null;
-        batterySoc: number | null;
-        gridW: number | null;
-        houseW: number | null;
-        tentW: number | null;
-        gridMode: number | null;
-        allocation: SolarInstantSplit;
-        tentDevices: TentDeviceLoad[];
-        system: {
-            name: string;
-            pvPeakW: number | null;
-            batteryWh: number | null;
-            allocationMode: AllocationMode;
-            batteryDischargeOrigin: BatteryDischargeOrigin;
-        };
-    };
-    today: SolarTotals;
-    totals: SolarTotals;
-    savings: TentSavings;
-    buckets: SolarBucket[];
+    status: SolarStatus;
+    growRangeAvailable: boolean;
+    live: SolarPublicLive;
+    today: SolarPublicTotals;
+    totals: SolarPublicTotals;
+    buckets: SolarPublicBucket[];
     growDisabledHint: string | null;
 };
 
@@ -115,20 +91,6 @@ function asMode(value: unknown): AllocationMode {
 
 function asOrigin(value: unknown): BatteryDischargeOrigin {
     return value === "always-grid" || value === "mix" ? value : "always-solar";
-}
-
-function asNumber(value: unknown): number | null {
-    return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function flag(value: unknown, fallback = true): boolean {
-    if (value === false || value === "false" || value === 0) {
-        return false;
-    }
-    if (value === true || value === "true" || value === 1) {
-        return true;
-    }
-    return fallback;
 }
 
 function metricSeries(series: SolarSeriesMaps, key: string): WattPoint[] {
@@ -173,25 +135,6 @@ function splitAt(series: SolarSeriesMaps, index: number, mode: AllocationMode, o
         tentW: read("tent.power"),
         batterySolarMix: 1,
     }, mode, origin);
-}
-
-function tentDevicesFromState(state: Record<string, unknown> | null): TentDeviceLoad[] {
-    if (!state) {
-        return [];
-    }
-    const direct = state.tentDevices;
-    if (Array.isArray(direct)) {
-        return direct.filter((row) => row && typeof row === "object") as TentDeviceLoad[];
-    }
-    const energy = state.tentEnergy;
-    if (energy && typeof energy === "object") {
-        const devices = (energy as {energy?: {devices?: unknown}; devices?: unknown}).energy?.devices
-            ?? (energy as {devices?: unknown}).devices;
-        if (Array.isArray(devices)) {
-            return devices.filter((row) => row && typeof row === "object") as TentDeviceLoad[];
-        }
-    }
-    return [];
 }
 
 function emptyTotals(): SolarTotals {
@@ -264,35 +207,40 @@ function derivedTent(
     }).filter((point) => Number.isFinite(point.tMs));
 }
 
-function bucketsFromSeries(
+function publicKwhBuckets(
     series: SolarSeriesMaps,
     startMs: number,
     endMs: number,
     range: SolarRangeId,
     timeZone: string,
-    mode: AllocationMode,
-    origin: BatteryDischargeOrigin,
-): SolarBucket[] {
+): SolarPublicBucket[] {
     const kind = bucketKindFor(range, endMs - startMs);
     const starts = listBucketStarts(startMs, endMs, kind, timeZone);
     const step = kind === "hour" ? 3_600_000 : kind === "slot6h" ? 6 * 3_600_000 : 24 * 3_600_000;
-    const tentPv = derivedTent(series, "tent.from_pv", mode, origin, "tentFromPvW");
-    const tentBatt = derivedTent(series, "tent.from_battery", mode, origin, "tentFromBatteryW");
-    const tentGrid = derivedTent(series, "tent.from_grid", mode, origin, "tentFromGridW");
-    const houseSolar = derivedTent(series, "house.other.solar", mode, origin, "houseOtherFromSolarW");
-    const houseGrid = derivedTent(series, "house.other.grid", mode, origin, "houseOtherFromGridW");
     const pv = metricSeries(series, "pv.power");
-    const soc = metricSeries(series, "battery.soc");
+    const tent = metricSeries(series, "tent.power");
     return starts.map((start) => ({
         t: new Date(start).toISOString(),
-        tentFromPvW: averageWattsInBucket(tentPv, start, start + step),
-        tentFromBatteryW: averageWattsInBucket(tentBatt, start, start + step),
-        tentFromGridW: averageWattsInBucket(tentGrid, start, start + step),
-        houseOtherFromSolarW: averageWattsInBucket(houseSolar, start, start + step),
-        houseOtherFromGridW: averageWattsInBucket(houseGrid, start, start + step),
-        pvW: averageWattsInBucket(pv, start, start + step),
-        batterySoc: averageWattsInBucket(soc, start, start + step),
+        pvKwh: integrateWattsToKwh(pv, start, start + step),
+        tentKwh: integrateWattsToKwh(tent, start, start + step),
     }));
+}
+
+function publicTotals(totals: SolarTotals): SolarPublicTotals {
+    return {pvKwh: totals.pvKwh, tentKwh: totals.tentKwh};
+}
+
+function publicLiveFrom(split: SolarInstantSplit, pvW: number | null, batteryW: number | null, batterySoc: number | null, tentW: number | null): SolarPublicLive {
+    return {
+        pvW,
+        batterySoc,
+        batteryCharge: batteryChargeFromW(batteryW),
+        tentW,
+        tentFromPvW: split.tentFromPvW,
+        tentFromBatteryW: split.tentFromBatteryW,
+        tentFromGridW: split.tentFromGridW,
+        houseSelfSufficiencyPct: houseSelfSufficiencyPct(split.solarShareOfHouse),
+    };
 }
 
 function seriesFromSample(endMs: number, hours: number): SolarSeriesMaps {
@@ -334,14 +282,6 @@ export function buildSolarView(input: SolarViewInput): SolarViewDto {
     const origin = asOrigin(input.config.batteryDischargeOrigin);
     const grow = input.grow;
     const window = rangeWindowMs(range, input.nowMs, grow, timezone);
-    const valueEur = solarKwhValueEur(input.config.solarKwhValueMode, input.config.feedInTariffEurPerKwh);
-    const gridTariff = asNumber(input.config.gridTariffEurPerKwh);
-    const publicFlags: SolarPublicFlags = {
-        pv: flag(input.config.publicPv),
-        battery: flag(input.config.publicBattery),
-        grid: flag(input.config.publicGrid),
-        tentShare: flag(input.config.publicTentShare),
-    };
 
     if (input.sample) {
         const nowMs = SAMPLE_NOW_MS;
@@ -385,37 +325,14 @@ export function buildSolarView(input: SolarViewInput): SolarViewDto {
             timezone: SAMPLE_TIMEZONE,
             updatedAt: new Date(nowMs).toISOString(),
             stale: false,
-            grow: sampleGrow,
-            public: publicFlags,
-            live: {
-                pvW: live.pvW,
-                batteryW: live.batteryW,
-                batterySoc: live.batterySoc,
-                gridW: live.gridW,
-                houseW: live.houseW,
-                tentW: live.tentW,
-                gridMode: live.gridMode,
-                allocation,
-                tentDevices: live.tentDevices,
-                system: {
-                    name: "Home energy system",
-                    pvPeakW: 11000,
-                    batteryWh: 14000,
-                    allocationMode: mode,
-                    batteryDischargeOrigin: origin,
-                },
-            },
-            today,
-            totals,
-            savings: tentSavings({
-                tentFromSolarKwh: totals.tentFromSolarKwh,
-                tentFromGridKwh: totals.tentFromGridKwh,
-                solarKwhValueEur: valueEur,
-                gridTariffEurPerKwh: gridTariff ?? 0.32,
-            }),
+            status: solarPublicStatus(false),
+            growRangeAvailable: sampleGrow.active,
+            live: publicLiveFrom(allocation, live.pvW, live.batteryW, live.batterySoc, live.tentW),
+            today: publicTotals(today),
+            totals: publicTotals(totals),
             buckets: range === "live" || !sampleWindow.ok
                 ? []
-                : bucketsFromSeries(series, sampleWindow.startMs, sampleWindow.endMs, range, SAMPLE_TIMEZONE, mode, origin),
+                : publicKwhBuckets(series, sampleWindow.startMs, sampleWindow.endMs, range, SAMPLE_TIMEZONE),
             growDisabledHint: null,
         };
     }
@@ -453,37 +370,20 @@ export function buildSolarView(input: SolarViewInput): SolarViewDto {
         timezone,
         updatedAt: input.observedAt,
         stale: input.stale,
-        grow,
-        public: publicFlags,
-        live: {
-            pvW: liveMetrics["pv.power"] ?? null,
-            batteryW: liveMetrics["battery.power"] ?? null,
-            batterySoc: liveMetrics["battery.soc"] ?? null,
-            gridW: liveMetrics["grid.power"] ?? null,
-            houseW: liveMetrics["house.power"] ?? null,
-            tentW: liveMetrics["tent.power"] ?? null,
-            gridMode: liveMetrics["grid.mode"] ?? null,
-            allocation: fromState,
-            tentDevices: tentDevicesFromState(input.liveState),
-            system: {
-                name: "Home energy system",
-                pvPeakW: asNumber(input.config.pvPeakW),
-                batteryWh: asNumber(input.config.batteryWh),
-                allocationMode: mode,
-                batteryDischargeOrigin: origin,
-            },
-        },
-        today,
-        totals,
-        savings: tentSavings({
-            tentFromSolarKwh: totals.tentFromSolarKwh,
-            tentFromGridKwh: totals.tentFromGridKwh,
-            solarKwhValueEur: valueEur,
-            gridTariffEurPerKwh: gridTariff,
-        }),
+        status: solarPublicStatus(input.stale),
+        growRangeAvailable: grow.active,
+        live: publicLiveFrom(
+            fromState,
+            liveMetrics["pv.power"] ?? null,
+            liveMetrics["battery.power"] ?? null,
+            liveMetrics["battery.soc"] ?? null,
+            liveMetrics["tent.power"] ?? null,
+        ),
+        today: publicTotals(today),
+        totals: publicTotals(totals),
         buckets: range === "live" || !window.ok
             ? []
-            : bucketsFromSeries(input.series, window.startMs, window.endMs, range, timezone, mode, origin),
+            : publicKwhBuckets(input.series, window.startMs, window.endMs, range, timezone),
         growDisabledHint,
     };
 }
