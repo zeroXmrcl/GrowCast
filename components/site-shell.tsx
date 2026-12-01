@@ -4,16 +4,19 @@ import WorkspaceFrame from "@/components/workspace-frame";
 import PluginWidgets from "@/components/plugin-widgets";
 import {WorkspaceNavProvider} from "@/components/workspace-nav";
 import {listArchivedGrows} from "@/lib/archives";
+import {cameraLookFilterCss, cameraLookTemperatureStyle} from "@/lib/camera-look";
+import {readCameraLook} from "@/lib/camera-look-store";
 import {getCurrentGrow} from "@/lib/db";
 import {SITE_FRAME_CLASS} from "@/lib/site-frame";
 import {pluginSiteNavItems} from "@/lib/plugins/nav";
 import {safeHttpUrlOrEmpty} from "@/lib/url-policy";
 
 export default async function SiteShell({children}: {children: ReactNode}) {
-    const [grow, archives, pluginNav] = await Promise.all([
+    const [grow, archives, pluginNav, look] = await Promise.all([
         getCurrentGrow(),
         listArchivedGrows(),
         pluginSiteNavItems(),
+        readCameraLook(),
     ]);
 
     return (
@@ -29,6 +32,8 @@ export default async function SiteShell({children}: {children: ReactNode}) {
                         streamUrl={safeHttpUrlOrEmpty(grow.streamUrl)}
                         growName={grow.name}
                         showGrowName={grow.showGrowName}
+                        lookCss={cameraLookFilterCss(look)}
+                        temperatureStyle={cameraLookTemperatureStyle(look.temperature)}
                     >
                         {children}
                     </WorkspaceFrame>

@@ -27,7 +27,6 @@ export const LEGACY_PERMANENT_REDIRECTS: LegacyRedirect[] = [
     {source: "/api/overlay/program-audio", destination: "/api/data/plugins/restream/program-audio", permanent: true},
     {source: "/api/overlay/program-camera", destination: "/api/data/plugins/restream/program-camera", permanent: true},
     {source: "/api/overlay/program-alerts", destination: "/api/data/plugins/restream/program-alerts", permanent: true},
-    {source: "/api/admin/camera-look", destination: "/api/plugins/v1/growcast.restream/x/camera-look", permanent: true},
     {source: "/api/admin/music", destination: "/api/plugins/v1/growcast.restream/x/music", permanent: true},
     {source: "/api/admin/program-alert", destination: "/api/plugins/v1/growcast.restream/x/program-alert", permanent: true},
 ];

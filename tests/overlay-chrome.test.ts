@@ -167,7 +167,7 @@ describe("overlay chrome", () => {
 
     it("public overlay SSR-feeds saved look, not a draft listener", () => {
         const page = readFileSync(path.join(process.cwd(), "app", "overlay", "page.tsx"), "utf8");
-        assert.match(page, /loadPluginOverlayLook/);
+        assert.match(page, /readCameraLook/);
         assert.match(page, /lookCss=/);
         assert.doesNotMatch(page, /growcast-camera-look/);
         assert.doesNotMatch(page, /addEventListener\("message"/);

@@ -1,6 +1,6 @@
 "use client";
 
-import type {ReactNode} from "react";
+import type {CSSProperties, ReactNode} from "react";
 import OverlayCamera from "@/components/overlay-camera";
 import SiteFooter from "@/components/site-footer";
 import {isWorkspacePath, WORKSPACE_AREA, WORKSPACE_BOARD_CLASS, WORKSPACE_VT} from "@/lib/workspace";
@@ -11,6 +11,8 @@ type WorkspaceFrameProps = {
     streamUrl: string;
     growName: string;
     showGrowName: boolean;
+    lookCss?: string;
+    temperatureStyle?: CSSProperties;
 };
 
 export default function WorkspaceFrame({
@@ -18,6 +20,8 @@ export default function WorkspaceFrame({
     streamUrl,
     growName,
     showGrowName,
+    lookCss,
+    temperatureStyle,
 }: WorkspaceFrameProps) {
     const pathname = usePathname();
 
@@ -40,7 +44,7 @@ export default function WorkspaceFrame({
                 ) : null}
                 <div className={`${WORKSPACE_AREA.cam} ${WORKSPACE_VT.cam} aspect-video overflow-hidden bg-zinc-900`}>
                     {streamUrl ? (
-                        <OverlayCamera streamUrl={streamUrl} />
+                        <OverlayCamera streamUrl={streamUrl} lookCss={lookCss} temperatureStyle={temperatureStyle}/>
                     ) : (
                         <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-zinc-100">
                             <p>No Stream configured</p>

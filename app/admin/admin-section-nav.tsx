@@ -22,6 +22,7 @@ const GROW_BANDS = [
     {id: "obs", label: "OBS"},
     {id: "design", label: "Design"},
     {id: "camera", label: "Camera"},
+    {id: "camera-look", label: "Camera look"},
 ];
 
 const ARCHIVE_LIST_BANDS = [
