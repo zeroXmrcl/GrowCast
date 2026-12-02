@@ -1,6 +1,9 @@
+import type {CSSProperties} from "react";
 import OverlayHud from "@/components/overlay-hud";
+import PluginWidgets from "@/components/plugin-widgets";
+import {cameraLookFilterCss, cameraLookTemperatureStyle} from "@/lib/camera-look";
+import {readCameraLook} from "@/lib/camera-look-store";
 import {getCurrentGrow} from "@/lib/db";
-import {readCameraLook} from "@/lib/restream/camera-look-store";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +23,10 @@ export default async function OverlayPage() {
             stage={grow.details.stage}
             lightSchedule={grow.details.lightSchedule}
             strain={grow.details.strain}
-            look={look}
-        />
+            lookCss={cameraLookFilterCss(look)}
+            temperatureStyle={cameraLookTemperatureStyle(look.temperature) as CSSProperties}
+        >
+            <PluginWidgets slot="overlay" />
+        </OverlayHud>
     );
 }

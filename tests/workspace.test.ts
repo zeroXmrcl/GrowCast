@@ -19,17 +19,24 @@ function src(rel: string): string {
 }
 
 describe("workspace morph", () => {
-    it("treats only / and /energy as workspace paths", () => {
+    it("treats / and the plugin pages the core lists as workspace paths", () => {
+        const hrefs = ["/p/ggs/energy", "/p/solar"];
         assert.equal(isWorkspacePath("/"), true);
-        assert.equal(isWorkspacePath("/energy"), true);
-        assert.equal(isWorkspacePath("/gallery"), false);
-        assert.equal(isWorkspacePath("/grows"), false);
-        assert.equal(isWorkspacePath("/admin"), false);
-        assert.equal(isWorkspaceHandoff("/", "/energy"), true);
-        assert.equal(isWorkspaceHandoff("/energy", "/"), true);
-        assert.equal(isWorkspaceHandoff("/", "/"), false);
-        assert.equal(isWorkspaceHandoff("/gallery", "/"), false);
-        assert.equal(isWorkspaceHandoff("/", "/gallery"), false);
+        assert.equal(isWorkspacePath("/p/ggs/energy"), false, "no list, no plugin page");
+        assert.equal(isWorkspacePath("/p/ggs/energy", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar/", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar?range=24h", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar/settings", hrefs), false);
+        assert.equal(isWorkspacePath("/p/timelapse/gallery", hrefs), false);
+        assert.equal(isWorkspacePath("/grows", hrefs), false);
+        assert.equal(isWorkspacePath("/admin", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/", "/p/ggs/energy", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/p/ggs/energy", "/p/solar", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/p/ggs/energy", "/", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/", "/", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/p/timelapse/gallery", "/", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/", "/p/timelapse/gallery", hrefs), false);
         assert.equal(
             isPlainWorkspaceClick({
                 altKey: false,
@@ -53,36 +60,50 @@ describe("workspace morph", () => {
     });
 
     it("keeps OverlayCamera in the site shell and LiveTentRow on home", () => {
-        const layout = src(path.join("app", "(site)", "layout.tsx"));
+        const layout = src(path.join("components", "site-shell-frame.tsx"));
         const frame = src(path.join("components", "workspace-frame.tsx"));
         const home = src(path.join("app", "(site)", "page.tsx"));
-        const energy = src(path.join("app", "(site)", "energy", "page.tsx"));
         assert.match(layout, /WorkspaceFrame/);
-        assert.match(layout, /readCameraLook/);
         assert.match(frame, /OverlayCamera/);
-        assert.match(frame, /look=\{look\}/);
-        assert.match(frame, /isWorkspacePath\(pathname\)/);
-        assert.match(frame, /EnergyScoreboard/);
+        assert.match(frame, /isWorkspace\(pathname\)/);
+        assert.match(frame, /useWorkspaceNav/);
         assert.match(frame, /growcast-dash-slot/);
         assert.match(frame, /growcast-energy-slot/);
         assert.doesNotMatch(frame, /lg:w-\[320px\]/);
         assert.equal(WORKSPACE_CAM_ENERGY_PX, 320);
         assert.doesNotMatch(home, /OverlayCamera/);
-        assert.match(home, /LiveTentRow climateTick=\{grow\.climateTick\}/);
-        assert.doesNotMatch(energy, /<h1/);
-        assert.doesNotMatch(energy, /py-10/);
-        assert.doesNotMatch(energy, /buildEnergyDto/);
+        assert.match(home, /PluginWidgets slot="dashboard"/);
+        assert.match(home, /AiSummaryCard/);
+        assert.match(home, /readAiSummaryPublic/);
+    });
+
+    it("mounts one site shell, so the camera survives Dashboard, Energy and plugin workspace pages", () => {
+        const site = src(path.join("app", "(site)", "layout.tsx"));
+        const pluginLayout = src(path.join("app", "(site)", "p", "[pluginId]", "[[...path]]", "layout.tsx"));
+        const shell = src(path.join("components", "site-shell.tsx"));
+        const shellFrame = src(path.join("components", "site-shell-frame.tsx"));
+        assert.match(site, /<SiteShell>/);
+        assert.doesNotMatch(pluginLayout, /import .*site-shell|<SiteShell/);
+        assert.doesNotMatch(pluginLayout, /import .*workspace-frame|<WorkspaceFrame/);
+        assert.match(shell, /listWorkspacePageHrefs/);
+        assert.match(shell, /listChromelessPageHrefs/);
+        assert.match(shellFrame, /chromelessHrefs/);
+        assert.match(shellFrame, /<WorkspaceFrame/);
+    });
+
+    it("keeps plugin ids out of the workspace helpers", () => {
+        assert.doesNotMatch(src(path.join("lib", "workspace.ts")), /ggs|solar/i);
+        assert.doesNotMatch(src(path.join("components", "workspace-frame.tsx")), /ggs|solar/i);
+        assert.doesNotMatch(src(path.join("components", "site-shell-frame.tsx")), /ggs|solar/i);
     });
 
     it("pairs dashboard and energy panels with shared view-transition names", () => {
         const css = src(path.join("app", "globals.css"));
         const home = src(path.join("app", "(site)", "page.tsx"));
         const header = src(path.join("components", "site-header.tsx"));
-        const workspace = src(path.join("lib", "workspace.ts"));
-        const scoreboard = src(path.join("components", "energy-scoreboard.tsx"));
-        const row = src(path.join("components", "live-tent-row.tsx"));
         const pictures = src(path.join("components", "dash-pictures.tsx"));
         const frame = src(path.join("components", "workspace-frame.tsx"));
+        const aiCard = src(path.join("components", "ai-summary-card.tsx"));
         assert.match(css, /view-transition-name: vt-cam/);
         assert.match(css, /view-transition-name: vt-side/);
         assert.match(css, /view-transition-name: vt-mid/);
@@ -110,20 +131,14 @@ describe("workspace morph", () => {
         const nav = src(path.join("components", "workspace-nav.tsx"));
         const footer = src(path.join("components", "site-footer.tsx"));
         assert.match(header, /useWorkspaceNav/);
-        assert.match(header, /isWorkspacePath\(item\.href\)/);
+        assert.match(header, /isWorkspace\(item\.href\)/);
         assert.match(header, /isPlainWorkspaceClick/);
-        assert.match(nav, /morphWorkspace/);
-        assert.match(nav, /applyWorkspacePage/);
-        assert.match(nav, /document\.startViewTransition\(apply\)/);
-        assert.match(nav, /history\.pushState/);
-        assert.match(nav, /flushSync/);
-        assert.match(nav, /prefers-reduced-motion/);
-        assert.match(nav, /busy\.current/);
-        assert.match(nav, /waitingForDash/);
-        assert.match(nav, /keepCameraInView/);
-        assert.match(nav, /popstate/);
-        assert.match(nav, /WORKSPACE_MORPH_MS \+ 80/);
-        assert.match(frame, /EnergyScoreboard/);
+        assert.match(nav, /router\.push/);
+        assert.match(nav, /usePathname/);
+        assert.doesNotMatch(nav, /startViewTransition/);
+        assert.doesNotMatch(nav, /history\.pushState/);
+        assert.doesNotMatch(nav, /morphWorkspace/);
+        assert.match(frame, /growcast-energy-slot/);
         assert.match(frame, /WORKSPACE_VT\.board/);
         assert.match(footer, /vt-footer/);
         assert.match(css, /growcast-vt-off/);
@@ -132,13 +147,11 @@ describe("workspace morph", () => {
         assert.match(home, /WORKSPACE_VT\.flow/);
         assert.match(home, /WORKSPACE_VT\.table/);
         assert.match(home, /WORKSPACE_VT\.socials/);
-        assert.match(row, /WORKSPACE_VT\.mid/);
+        assert.match(aiCard, /No assessment yet/);
+        assert.match(aiCard, /WORKSPACE_AREA\.ai/);
+        assert.match(aiCard, /WORKSPACE_VT\.ai/);
+        assert.match(css, /growcast-area-ai/);
+        assert.match(css, /grid-area: ai/);
         assert.match(pictures, /WORKSPACE_VT\.water/);
-        assert.match(scoreboard, /WORKSPACE_VT\.side/);
-        assert.match(scoreboard, /WORKSPACE_VT\.mid/);
-        assert.match(scoreboard, /WORKSPACE_VT\.table/);
-        assert.doesNotMatch(scoreboard, /<h1/);
-        assert.match(scoreboard, /EnergyArchiveSection/);
-        assert.match(scoreboard, /rounded-2xl border border-zinc-200/);
     });
 });

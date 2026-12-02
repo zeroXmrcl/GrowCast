@@ -5,13 +5,12 @@ import {AdminBand} from "@/app/admin/admin-band";
 import {AdminButton} from "@/components/admin/ui";
 import {publishAdminNotice} from "@/lib/admin/publish-notice";
 import {
-    CAMERA_LOOK_DRAFT_EVENT,
     CAMERA_LOOK_MAX,
     CAMERA_LOOK_MIN,
     EMPTY_CAMERA_LOOK,
     parseCameraLook,
     type CameraLook,
-} from "@/lib/restream/camera-look";
+} from "@/lib/camera-look";
 
 function formatLookValue(value: number, temperature = false): string {
     if (value === 0) {
@@ -22,10 +21,6 @@ function formatLookValue(value: number, temperature = false): string {
         return signed;
     }
     return `${signed} ${value > 0 ? "warm" : "cool"}`;
-}
-
-function dispatchDraft(look: CameraLook): void {
-    window.dispatchEvent(new CustomEvent(CAMERA_LOOK_DRAFT_EVENT, {detail: look}));
 }
 
 function Slider({
@@ -67,12 +62,6 @@ export function CameraLookPanel({look}: {look: CameraLook}) {
     const [current, setCurrent] = useState<CameraLook>(look);
     const [busy, setBusy] = useState(false);
 
-    function update(name: keyof CameraLook, value: number): void {
-        const next = parseCameraLook({...current, [name]: value});
-        setCurrent(next);
-        dispatchDraft(next);
-    }
-
     async function persist(next: CameraLook): Promise<void> {
         setBusy(true);
         try {
@@ -84,13 +73,11 @@ export function CameraLookPanel({look}: {look: CameraLook}) {
             });
             const raw: unknown = await response.json().catch(() => null);
             const ok = raw !== null && typeof raw === "object" && "ok" in raw && raw.ok === true;
-            if (!response.ok || !ok) {
-                publishAdminNotice({
-                    title: "Camera look",
-                    body: "Could not save the camera look.",
-                    tone: "danger",
-                });
-            }
+            publishAdminNotice(
+                ok && response.ok
+                    ? {title: "Camera look", body: "Saved. The site and overlay use it now.", tone: "success"}
+                    : {title: "Camera look", body: "Could not save the camera look.", tone: "danger"},
+            );
         } catch {
             publishAdminNotice({
                 title: "Camera look",
@@ -100,6 +87,10 @@ export function CameraLookPanel({look}: {look: CameraLook}) {
         } finally {
             setBusy(false);
         }
+    }
+
+    function update(name: keyof CameraLook, value: number): void {
+        setCurrent(parseCameraLook({...current, [name]: value}));
     }
 
     return (
@@ -122,7 +113,6 @@ export function CameraLookPanel({look}: {look: CameraLook}) {
                         disabled={busy}
                         onClick={() => {
                             setCurrent(EMPTY_CAMERA_LOOK);
-                            dispatchDraft(EMPTY_CAMERA_LOOK);
                             void persist(EMPTY_CAMERA_LOOK);
                         }}
                     >

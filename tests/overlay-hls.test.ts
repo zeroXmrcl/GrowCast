@@ -3,8 +3,15 @@ import {describe, it} from "node:test";
 import {
     COVER_FADE_MS,
     COVER_MIN_MS,
+    HLS_LIVE_MAX_LATENCY_S,
+    HLS_LIVE_SYNC_S,
+    HLS_START_DEADLINE_MS,
+    HLS_STALL_MS,
     coverShouldHide,
+    hlsLiveConfig,
     hlsPlaylistUrl,
+    hlsWatchdogAction,
+    prefersNativeHls,
 } from "../lib/overlay-hls.ts";
 
 describe("hlsPlaylistUrl", () => {
@@ -75,5 +82,38 @@ describe("coverShouldHide", () => {
             coverShouldHide({fatal: false, playing: false, shownAtMs: 1000, nowMs: 9000}),
             false,
         );
+    });
+});
+
+describe("hls live tuning", () => {
+    it("syncs by a fixed duration, not by the advertised target duration", () => {
+        const config = hlsLiveConfig();
+        assert.equal(config.liveSyncDuration, HLS_LIVE_SYNC_S);
+        assert.equal(config.liveMaxLatencyDuration, HLS_LIVE_MAX_LATENCY_S);
+        assert.ok(config.liveMaxLatencyDuration > config.liveSyncDuration);
+        assert.equal(config.lowLatencyMode, false);
+        assert.equal("liveSyncDurationCount" in config, false);
+    });
+
+    it("prefers native HLS wherever the browser reports it (Safari, iOS)", () => {
+        assert.equal(prefersNativeHls("maybe"), true);
+        assert.equal(prefersNativeHls("probably"), true);
+        assert.equal(prefersNativeHls(""), false);
+    });
+});
+
+describe("hlsWatchdogAction", () => {
+    const base = {attachedAtMs: 10_000, lastProgressMs: 10_000, paused: false, everPlayed: false};
+
+    it("waits for the first frame, then restarts a silent attach", () => {
+        assert.equal(hlsWatchdogAction({...base, nowMs: 10_000 + HLS_START_DEADLINE_MS - 1}), "none");
+        assert.equal(hlsWatchdogAction({...base, nowMs: 10_000 + HLS_START_DEADLINE_MS}), "restart");
+    });
+
+    it("restarts a playing stream whose clock stopped, but not a paused one", () => {
+        const playing = {...base, everPlayed: true};
+        assert.equal(hlsWatchdogAction({...playing, nowMs: 10_000 + HLS_STALL_MS - 1}), "none");
+        assert.equal(hlsWatchdogAction({...playing, nowMs: 10_000 + HLS_STALL_MS}), "restart");
+        assert.equal(hlsWatchdogAction({...playing, paused: true, nowMs: 10_000 + HLS_STALL_MS * 5}), "none");
     });
 });

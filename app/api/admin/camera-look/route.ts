@@ -1,3 +1,4 @@
+import {revalidatePath} from "next/cache";
 import {isAdminAuthenticated} from "@/lib/admin-auth";
 import {applyCameraLook} from "@/lib/admin/apply-camera-look";
 import {logAuthzDenied, withRequestLog} from "@/lib/logging";
@@ -7,10 +8,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 function json(body: unknown, status: number): Response {
-    return Response.json(body, {
-        status,
-        headers: {"Cache-Control": "no-store"},
-    });
+    return Response.json(body, {status, headers: {"Cache-Control": "no-store"}});
 }
 
 export async function POST(request: Request) {
@@ -20,7 +18,7 @@ export async function POST(request: Request) {
         }
         if (!(await isAdminAuthenticated())) {
             logAuthzDenied({reason: "unauthenticated", resource: "admin.camera_look"});
-            return json({ok: false, reason: "unauthenticated"}, 401);
+            return json({ok: false, reason: "unauthorized"}, 401);
         }
         let raw: unknown;
         try {
@@ -32,6 +30,7 @@ export async function POST(request: Request) {
         if (!result.ok) {
             return json(result, 400);
         }
+        revalidatePath("/", "layout");
         return json(result, 200);
     });
 }
