@@ -1,9 +1,10 @@
 import {readPluginConfig} from "@/lib/plugins/config";
 import {discoverPlugins, findDiscoveredPlugin} from "@/lib/plugins/discovery";
-import {pluginIdMatchesParam} from "@/lib/plugins/ids";
+import {pluginIdMatchesParam, pluginUrlSlug} from "@/lib/plugins/ids";
+import {effectivePageLayout} from "@/lib/plugins/legacy-workspace";
 import {pluginAssetVersion} from "@/lib/plugins/import-map";
 import {getRegistryRecord, listRegistryRecords, pluginIsActive} from "@/lib/plugins/registry";
-import type {PluginPageSpec, PluginRegistryRecord, PluginWidgetSpec} from "@/lib/plugins/types";
+import type {PluginPageLayout, PluginPageSpec, PluginRegistryRecord, PluginWidgetSpec} from "@/lib/plugins/types";
 
 export function isRoutablePlugin(record: PluginRegistryRecord | null): boolean {
     return pluginIsActive(record);
@@ -13,6 +14,8 @@ export type ResolvedPluginPage = {
     pluginId: string;
     folderName: string;
     page: PluginPageSpec;
+    /** Declared layout, or the legacy fallback for pages from before manifests declared it. */
+    layout: PluginPageLayout;
     public: boolean;
     assetVersion: string;
 };
@@ -67,6 +70,7 @@ export async function resolvePluginPage(
         pluginId: resolvedId,
         folderName: discovered.folderName,
         page,
+        layout: effectivePageLayout(resolvedId, page),
         public: page.public === true && discovered.manifest.permissions.publicPages === true,
         assetVersion: pluginAssetVersion(record?.currentHash, discovered.manifest.version),
     };
@@ -87,6 +91,7 @@ export async function listEnabledSitePages(): Promise<ResolvedPluginPage[]> {
                     pluginId: plugin.manifest.id,
                     folderName: plugin.folderName,
                     page,
+                    layout: effectivePageLayout(plugin.manifest.id, page),
                     public: page.public === true && plugin.manifest.permissions.publicPages === true,
                     assetVersion: pluginAssetVersion(record?.currentHash, plugin.manifest.version),
                 });
@@ -111,6 +116,7 @@ export async function listEnabledAdminPages(): Promise<ResolvedPluginPage[]> {
                     pluginId: plugin.manifest.id,
                     folderName: plugin.folderName,
                     page,
+                    layout: "site",
                     public: false,
                     assetVersion: pluginAssetVersion(record?.currentHash, plugin.manifest.version),
                 });
@@ -149,4 +155,52 @@ export async function widgetsForSlot(slot: PluginWidgetSpec["slots"][number]): P
         }
     }
     return widgets;
+}
+
+function pluginPageHref(pluginId: string, page: PluginPageSpec): string {
+    const rest = page.path.replace(/^\/+|\/+$/g, "");
+    return `/p/${pluginUrlSlug(pluginId)}${rest ? `/${rest}` : ""}`;
+}
+
+/**
+ * Public hrefs of the enabled plugin pages the core frames as workspace pages
+ * (Dashboard camera board). Includes pages that are not in the header
+ * (`nav: "none"`) because they are still routable.
+ */
+export async function listWorkspacePageHrefs(): Promise<string[]> {
+    return (await listWorkspaceAndChromelessPages()).workspace;
+}
+
+/**
+ * Hrefs of enabled plugin pages that render without the site chrome
+ * (`shell: "none"`), so one persistent site shell
+ * can step aside for them.
+ */
+export async function listChromelessPageHrefs(): Promise<string[]> {
+    return (await listWorkspaceAndChromelessPages()).chromeless;
+}
+
+async function listWorkspaceAndChromelessPages(): Promise<{workspace: string[]; chromeless: string[]}> {
+    const records = await listRegistryRecords();
+    const {plugins} = await discoverPlugins();
+    const workspace: string[] = [];
+    const chromeless: string[] = [];
+    for (const plugin of plugins) {
+        const record = records.find((item) => item.id === plugin.manifest.id);
+        if (!isRoutablePlugin(record ?? null)) {
+            continue;
+        }
+        for (const page of plugin.manifest.pages) {
+            if (page.nav === "admin") {
+                continue;
+            }
+            const href = pluginPageHref(plugin.manifest.id, page);
+            if (page.shell === "none") {
+                chromeless.push(href);
+            } else if (effectivePageLayout(plugin.manifest.id, page) === "workspace") {
+                workspace.push(href);
+            }
+        }
+    }
+    return {workspace, chromeless};
 }

@@ -17,6 +17,7 @@ import {
     type PluginMetricSpec,
     type PluginNavPlacement,
     type PluginNetworkPermission,
+    type PluginPageLayout,
     type PluginPageSpec,
     type PluginPermissions,
     type PluginRuntimeSpec,
@@ -159,6 +160,24 @@ function parsePages(raw: unknown): PluginPageSpec[] | string {
                 return bandId && label ? [{id: bandId, label}] : [];
             })
             : undefined;
+        let layout: PluginPageLayout | undefined;
+        if (item.layout !== undefined) {
+            if (item.layout !== "site" && item.layout !== "workspace") {
+                return `page "${id}" layout must be "site" or "workspace"`;
+            }
+            layout = item.layout;
+            if (layout === "workspace") {
+                if (nav === "admin") {
+                    return `page "${id}" layout "workspace" is for public site pages, not nav "admin"`;
+                }
+                if (item.shell === "none") {
+                    return `page "${id}" layout "workspace" cannot be combined with shell "none"`;
+                }
+                if (item.viewport === "broadcast") {
+                    return `page "${id}" layout "workspace" cannot be combined with viewport "broadcast"`;
+                }
+            }
+        }
         pages.push({
             id,
             path: pathValue,
@@ -167,6 +186,7 @@ function parsePages(raw: unknown): PluginPageSpec[] | string {
             ...(navOrder !== undefined ? {navOrder} : {}),
             public: item.public === true,
             shell: item.shell === "none" ? "none" : "site",
+            ...(layout ? {layout} : {}),
             viewport: item.viewport === "broadcast" ? "broadcast" : "site",
             ...(bands && bands.length > 0 ? {bands} : {}),
         });

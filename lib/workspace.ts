@@ -49,16 +49,26 @@ export const WORKSPACE_VT = {
     socials: "vt-socials",
 } as const;
 
-export function isEnergyWorkspacePath(pathname: string): boolean {
-    return pathname === "/energy" || /^\/p\/[^/]+\/energy\/?$/.test(pathname);
+export function normalizeWorkspacePath(pathname: string): string {
+    const path = pathname.split(/[?#]/)[0] ?? "";
+    const trimmed = path.replace(/\/+$/, "");
+    return trimmed === "" ? "/" : trimmed;
 }
 
-export function isWorkspacePath(pathname: string): boolean {
-    return pathname === "/" || isEnergyWorkspacePath(pathname);
+/**
+ * The workspace board hosts Dashboard ("/") and every plugin page that opted in
+ * with `layout: "workspace"` (or the host's legacy fallback). The core passes
+ * the opted-in hrefs down from the plugin registry; nothing here names a plugin.
+ */
+export function isWorkspacePath(pathname: string, workspaceHrefs: readonly string[] = []): boolean {
+    const path = normalizeWorkspacePath(pathname);
+    return path === "/" || workspaceHrefs.some((href) => normalizeWorkspacePath(href) === path);
 }
 
-export function isWorkspaceHandoff(from: string, to: string): boolean {
-    return isWorkspacePath(from) && isWorkspacePath(to) && from !== to;
+export function isWorkspaceHandoff(from: string, to: string, workspaceHrefs: readonly string[] = []): boolean {
+    return isWorkspacePath(from, workspaceHrefs)
+        && isWorkspacePath(to, workspaceHrefs)
+        && normalizeWorkspacePath(from) !== normalizeWorkspacePath(to);
 }
 
 export function isPlainWorkspaceClick(event: {

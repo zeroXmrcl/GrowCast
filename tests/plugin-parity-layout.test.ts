@@ -47,7 +47,7 @@ describe("plugin parity layout and public energy", () => {
         const capture = restream.pages.find((page) => page.id === "capture");
         assert.equal(capture?.public, undefined);
         const host = src(path.join("plugins", "restream", "host", "index.ts"));
-        const site = src(path.join("app", "p", "[pluginId]", "[[...path]]", "page.tsx"));
+        const site = src(path.join("app", "(site)", "p", "[pluginId]", "[[...path]]", "page.tsx"));
         assert.match(host, /export async function authorizePage/);
         assert.match(site, /authorizePage/);
         assert.match(site, /pageData/);

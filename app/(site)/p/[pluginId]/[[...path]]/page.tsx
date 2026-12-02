@@ -65,6 +65,7 @@ export default async function PluginSitePage({
             webComponent={discovered.manifest.ui?.webComponent}
             styles={discovered.manifest.ui?.styles}
             pageId={resolved.page.id}
+            workspace={resolved.layout === "workspace"}
             role={admin ? "admin" : "visitor"}
             publicPage={resolved.public}
             pageData={grow ? growPageData(grow, captureToken) : undefined}

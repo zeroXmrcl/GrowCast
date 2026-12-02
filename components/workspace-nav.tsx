@@ -1,10 +1,13 @@
 "use client";
 
-import {createContext, useCallback, useContext, type ReactNode} from "react";
+import {createContext, useCallback, useContext, useMemo, type ReactNode} from "react";
 import {usePathname, useRouter} from "next/navigation";
+import {isWorkspacePath} from "@/lib/workspace";
 
 type WorkspaceNav = {
     view: string;
+    /** True for Dashboard and for every plugin page the core frames as a workspace page. */
+    isWorkspace: (pathname: string) => boolean;
     go: (href: string, event?: {preventDefault: () => void}) => void;
 };
 
@@ -18,7 +21,13 @@ const WorkspaceNavContext = createContext<WorkspaceNav | null>(null);
  * those pages do not share one grid. Header links now call router.push.
  * Back and forward follow the router.
  */
-export function WorkspaceNavProvider({children}: {children: ReactNode}) {
+export function WorkspaceNavProvider({
+    children,
+    workspaceHrefs = [],
+}: {
+    children: ReactNode;
+    workspaceHrefs?: readonly string[];
+}) {
     const view = usePathname();
     const router = useRouter();
     const go = useCallback((href: string, event?: {preventDefault: () => void}) => {
@@ -29,8 +38,14 @@ export function WorkspaceNavProvider({children}: {children: ReactNode}) {
         router.push(href);
     }, [router, view]);
 
+    const isWorkspace = useCallback(
+        (pathname: string) => isWorkspacePath(pathname, workspaceHrefs),
+        [workspaceHrefs],
+    );
+    const value = useMemo(() => ({view, go, isWorkspace}), [view, go, isWorkspace]);
+
     return (
-        <WorkspaceNavContext.Provider value={{view, go}}>
+        <WorkspaceNavContext.Provider value={value}>
             {children}
         </WorkspaceNavContext.Provider>
     );
@@ -45,6 +60,7 @@ export function useWorkspaceNav(): WorkspaceNav {
     }
     return {
         view: pathname,
+        isWorkspace: (path) => isWorkspacePath(path),
         go: (href) => {
             router.push(href);
         },

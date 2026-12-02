@@ -28,6 +28,38 @@ Open **Admin → Plugins**, read the warning, confirm the hash, enable. First-pa
 
 Plugin pages live under `/p/<plugin>/...`. Admin pages under `/admin/plugins/<id>/...`. Core routes always win.
 
+## Page fields in `plugin.json`
+
+Each entry in `pages` is routed under `/p/<plugin>/<path>` (public) or `/admin/plugins/<id>/<path>` (`nav: "admin"`).
+
+| Field | Values | Meaning |
+|-------|--------|---------|
+| `id` | string, unique per plugin | Key of the page component in the plugin UI bundle |
+| `path` | string | Route below `/p/<plugin>/`. `""` is the plugin root |
+| `title` | string | Header label and page title |
+| `nav` | `site`, `admin`, `none` | Header link placement. `none` is routable but has no link |
+| `navOrder` | integer | Site header order, lower first (Energy 10, Solar 20, Gallery 30) |
+| `public` | boolean | Visitors without a session may open it (also needs `permissions.publicPages`) |
+| `shell` | `site` (default), `none` | `none` renders the page with no site chrome at all (capture and settings pages) |
+| `layout` | `site` (default), `workspace` | How the core frames a site page, see below |
+| `viewport` | `site` (default), `broadcast` | `broadcast` is a fixed 1920×1080 capture surface |
+| `bands` | `[{id, label}]` | Section anchors for admin pages |
+
+### `layout: "workspace"`
+
+A page that sets `"layout": "workspace"` is rendered by the core inside the **workspace frame**, the board Dashboard and Energy use: site header, the live camera in the top-left cell, the page's panels around it, and the footer. The page does not draw its own header, camera, or footer. Energy from GGS is the original case of this layout.
+
+```json
+{ "id": "energy", "path": "", "title": "Solar", "nav": "site", "public": true, "layout": "workspace" }
+```
+
+- **One camera.** Dashboard, Energy and every workspace page share a single site shell, so the camera stays mounted and playing when visitors move between them. There is no re-connect and no black frame. Pages with the default layout (Gallery, Past Grows, …) use the same shell but not the camera board.
+- **Placing panels.** The page component renders its panels as direct children and puts them in grid cells with the `growcast-area-*` classes. The board is camera plus `kwh` in the first row, then `watts`, `flow`, `water` and `table`, each full width. On narrow screens everything stacks in that order. Panels that carry no area class are auto-placed below the table row.
+- **Loading state.** While the plugin bundle loads, the core shows a skeleton in these cells so the camera cell does not jump.
+- **Allowed combinations.** `layout: "workspace"` is for public site pages. It is rejected with `nav: "admin"`, `shell: "none"` and `viewport: "broadcast"`. A value other than `site` or `workspace` makes the manifest invalid.
+- **Compatibility.** A page without `layout` behaves as `site`. A core that does not know the field ignores it and shows the page as a normal site page. GGS Energy (`growcast.ggs`, page `energy`) is treated as a workspace page by a host fallback (`lib/plugins/legacy-workspace.ts`) until its manifest declares the field; an explicit `layout` in a manifest always wins over the fallback.
+- **Hash.** `plugin.json` is part of the folder pin, so adding `layout` to an installed plugin changes its hash and the next enable needs the usual confirmation in Admin → Plugins.
+
 A site header link appears only when the plugin is **installed**, **enabled**, and a page declares `nav: "site"` (`lib/plugins/nav.ts` `pluginSiteNavItems`). `nav: "none"` pages (program, capture, Solar widgets) do not get a public header item.
 
 Widget UI is built to `plugins/*/ui/dist` (`npm run build:plugin-ui`) and loaded through the host import map. The frontend SDK (`packages/plugin-sdk`, MIT) shares core React 19. The Python SDK (`packages/plugin-sdk-python`, MIT) posts ingest and heartbeats.

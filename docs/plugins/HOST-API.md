@@ -27,3 +27,11 @@ Ingest body:
 ```
 
 Validator: declared keys only, finite numbers, gauge bounds (including `config.field` expressions), secret-key denylist, `observedAt` not more than 5 minutes in the future. Missing metrics are omitted, never coerced to 0. Counter drops are treated as a reset (204), not negative energy. Faster than `config.intervalS` → 429.
+
+## Page layout (manifest)
+
+Plugin pages are declared in `plugin.json` `pages`. `layout: "workspace"` asks the host to frame a public site page in the workspace board with the live camera (the frame Dashboard and Energy use). See [README.md](./README.md#page-fields-in-pluginjson) for the field list, the panel grid areas and compatibility rules.
+
+## Live data in the page SDK
+
+`usePluginLive()` is backed by one shared feed per plugin id for the whole page: the first mounted widget or page opens `GET /api/data/plugins/:id` and the SSE stream, later ones reuse it, and it closes shortly after the last one unmounts. Plugin code does not need to (and should not) open its own `EventSource` on the public stream.

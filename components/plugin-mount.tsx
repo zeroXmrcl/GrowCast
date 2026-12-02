@@ -1,10 +1,9 @@
 "use client";
 
 import {useEffect, useRef, useState, type ReactNode} from "react";
-import {usePathname} from "next/navigation";
 import type {PluginDefinition, PluginRole} from "@growcast/plugin-sdk/ui";
 import {pluginAssetUrl} from "@/lib/plugins/import-map";
-import {WORKSPACE_AREA, WORKSPACE_PAD, WORKSPACE_VT, isEnergyWorkspacePath} from "@/lib/workspace";
+import {WORKSPACE_AREA, WORKSPACE_PAD, WORKSPACE_VT} from "@/lib/workspace";
 
 type PluginMountProps = {
     pluginId: string;
@@ -12,6 +11,8 @@ type PluginMountProps = {
     entry?: string;
     webComponent?: string;
     pageId?: string;
+    /** The page is framed by the workspace board; show its loading skeleton while the bundle loads. */
+    workspace?: boolean;
     widgetId?: string;
     role: PluginRole;
     publicPage: boolean;
@@ -35,7 +36,6 @@ type ImportMapSdk = {
 
 export default function PluginMount(props: PluginMountProps) {
     const hostRef = useRef<HTMLDivElement>(null);
-    const pathname = usePathname();
     const [message, setMessage] = useState("");
     const [failed, setFailed] = useState(false);
     const [painted, setPainted] = useState(false);
@@ -43,7 +43,7 @@ export default function PluginMount(props: PluginMountProps) {
     const showEnergySkeleton = !painted && !failed && !webComponent
         && Boolean(props.pageId)
         && !props.widgetId
-        && isEnergyWorkspacePath(pathname);
+        && props.workspace === true;
 
     useEffect(() => {
         const host = hostRef.current;

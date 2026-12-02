@@ -8,7 +8,7 @@ import {useWorkspaceNav} from "@/components/workspace-nav";
 import {logoCrossfadeAllowed, prefersReducedMotion} from "@/lib/logo-motion";
 import {SITE_FRAME_CLASS} from "@/lib/site-frame";
 import {navItemIsActive, navItemsFor, type NavFlags, type NavItem} from "@/lib/site-nav";
-import {isPlainWorkspaceClick, isWorkspacePath, WORKSPACE_VT} from "@/lib/workspace";
+import {isPlainWorkspaceClick, WORKSPACE_VT} from "@/lib/workspace";
 
 export default function SiteHeader({
     showPastGrows = false,
@@ -16,12 +16,12 @@ export default function SiteHeader({
     extra = [],
 }: NavFlags & {extra?: NavItem[]}) {
     const pathname = usePathname();
-    const {view, go} = useWorkspaceNav();
+    const {view, go, isWorkspace} = useWorkspaceNav();
     const navItems = navItemsFor(pathname, {
         showPastGrows,
         showSettingsLink,
     }, extra);
-    const workspace = isWorkspacePath(view);
+    const workspace = isWorkspace(view);
 
     const [logoText, setLogoText] = useState("GrowCast");
     const [logoFading, setLogoFading] = useState(false);
@@ -102,7 +102,7 @@ export default function SiteHeader({
                         const className = active
                             ? "cursor-pointer whitespace-nowrap px-2 py-2 text-sm font-semibold text-zinc-900 sm:px-3 dark:text-zinc-100"
                             : "cursor-pointer whitespace-nowrap px-2 py-2 text-sm text-zinc-700 hover:text-zinc-800 sm:px-3 dark:text-zinc-300 dark:hover:text-zinc-400";
-                        const workspaceTab = workspace && isWorkspacePath(item.href);
+                        const workspaceTab = workspace && isWorkspace(item.href);
                         return (
                             <Link
                                 key={item.href}

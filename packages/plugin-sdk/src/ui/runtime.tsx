@@ -3,25 +3,26 @@
 import {
     createContext,
     createElement,
+    useCallback,
     useContext,
     useEffect,
     useMemo,
     useState,
+    useSyncExternalStore,
     type ComponentType,
     type ReactNode,
 } from "react";
+import {
+    emptyLive,
+    liveStore,
+    parseGrowCycle,
+    type GrowCycle,
+    type PluginLiveView,
+} from "./live-store";
+
+export type {GrowCycle, PluginLiveView};
 
 export type PluginRole = "visitor" | "admin";
-
-export type PluginLiveView = {
-    pluginId: string;
-    observedAt: string | null;
-    stale: boolean;
-    metrics: Record<string, {value: number | null; unit: string; kind: string; stale: boolean}>;
-    state: Record<string, unknown> | null;
-    v: (key: string) => number | null;
-    updatedAt: string | null;
-};
 
 export type PluginDefinition = {
     pages: Record<string, ComponentType>;
@@ -55,39 +56,15 @@ export function PluginRuntimeProvider({
     pageData,
     children,
 }: RuntimeValue & {children: ReactNode}) {
-    const [live, setLive] = useState<PluginLiveView>(() => emptyLive(pluginId));
-    useEffect(() => {
-        let cancelled = false;
-        const apply = (raw: Record<string, unknown>) => {
-            if (cancelled) {
-                return;
-            }
-            setLive(asLiveView(pluginId, raw));
-        };
-        void fetch(`/api/data/plugins/${pluginId}`, {cache: "no-store"})
-            .then((res) => res.json())
-            .then(apply)
-            .catch(() => undefined);
-        const stream = new EventSource(`/api/data/plugins/${pluginId}/stream`);
-        stream.addEventListener("snapshot", (event) => {
-            try {
-                apply(JSON.parse((event as MessageEvent).data) as Record<string, unknown>);
-            } catch {
-                /* ignore */
-            }
-        });
-        stream.addEventListener("heartbeat", (event) => {
-            try {
-                apply(JSON.parse((event as MessageEvent).data) as Record<string, unknown>);
-            } catch {
-                /* ignore */
-            }
-        });
-        return () => {
-            cancelled = true;
-            stream.close();
-        };
-    }, [pluginId]);
+    const subscribe = useCallback(
+        (listener: () => void) => liveStore().subscribe(pluginId, listener),
+        [pluginId],
+    );
+    const live = useSyncExternalStore(
+        subscribe,
+        () => liveStore().snapshot(pluginId),
+        () => liveStore().snapshot(pluginId),
+    );
     const runtime = useMemo(
         () => ({pluginId, pageId, widgetId, role, publicPage, pageData}),
         [pluginId, pageId, widgetId, role, publicPage, pageData],
@@ -97,31 +74,6 @@ export function PluginRuntimeProvider({
         {value: runtime},
         createElement(LiveContext.Provider, {value: live}, children),
     );
-}
-
-function emptyLive(pluginId: string): PluginLiveView {
-    return {
-        pluginId,
-        observedAt: null,
-        stale: true,
-        metrics: {},
-        state: null,
-        v: () => null,
-        updatedAt: null,
-    };
-}
-
-function asLiveView(pluginId: string, raw: Record<string, unknown>): PluginLiveView {
-    const metrics = (raw.metrics ?? {}) as PluginLiveView["metrics"];
-    return {
-        pluginId,
-        observedAt: typeof raw.observedAt === "string" ? raw.observedAt : null,
-        stale: raw.stale === true,
-        metrics,
-        state: (raw.state as Record<string, unknown> | null) ?? null,
-        v: (key: string) => metrics[key]?.value ?? null,
-        updatedAt: typeof raw.observedAt === "string" ? raw.observedAt : null,
-    };
 }
 
 export const ENERGY_TOKENS = {
@@ -150,24 +102,6 @@ export function useTheme() {
     };
 }
 
-export type GrowCycle = {
-    active: boolean;
-    startedAt: string | null;
-    endedAt: string | null;
-};
-
-function parseGrowCycle(raw: unknown): GrowCycle {
-    if (!raw || typeof raw !== "object") {
-        return {active: false, startedAt: null, endedAt: null};
-    }
-    const value = raw as {active?: unknown; startedAt?: unknown; endedAt?: unknown};
-    return {
-        active: value.active === true,
-        startedAt: typeof value.startedAt === "string" ? value.startedAt : null,
-        endedAt: typeof value.endedAt === "string" ? value.endedAt : null,
-    };
-}
-
 export function useGrowCycle(): GrowCycle {
     const live = usePluginLive();
     const fromState = live.state && typeof live.state === "object"
@@ -177,14 +111,11 @@ export function useGrowCycle(): GrowCycle {
     const [fetched, setFetched] = useState<GrowCycle | null>(null);
     useEffect(() => {
         let cancelled = false;
-        void fetch("/api/data/grow-cycle", {cache: "no-store"})
-            .then((response) => (response.ok ? response.json() : null))
-            .then((raw) => {
-                if (!cancelled && raw) {
-                    setFetched(parseGrowCycle(raw));
-                }
-            })
-            .catch(() => undefined);
+        void liveStore().fetchGrowCycle().then((cycle) => {
+            if (!cancelled && cycle) {
+                setFetched(cycle);
+            }
+        });
         return () => {
             cancelled = true;
         };

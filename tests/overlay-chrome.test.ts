@@ -196,6 +196,13 @@ describe("overlay chrome", () => {
         assert.match(cam, /temperatureStyle/);
         assert.match(cam, /filter:/);
         assert.match(cam, /Hls\.isSupported/);
+        assert.match(cam, /prefersNativeHls\(video\.canPlayType/);
+        assert.match(cam, /hlsLiveConfig\(\)/);
+        assert.match(cam, /hlsWatchdogAction/);
+        assert.match(cam, />Connecting</);
+        assert.match(cam, /Tap to play/);
+        assert.match(cam, /NotAllowedError/);
+        assert.match(cam, /growcast\.camera-poster/);
         assert.match(cam, /loadSource/);
         assert.match(cam, /drawImage/);
         assert.match(cam, /removeAttribute\("src"\)/);
@@ -215,7 +222,7 @@ describe("overlay chrome", () => {
         );
         assert.match(frame, /OverlayCamera/);
         assert.match(frame, /streamUrl=\{streamUrl\}/);
-        assert.match(frame, /isWorkspacePath/);
+        assert.match(frame, /isWorkspace\(pathname\)/);
         assert.doesNotMatch(frame, /<iframe/);
         assert.match(frame, /No Stream configured/);
         assert.doesNotMatch(home, /OverlayCamera/);

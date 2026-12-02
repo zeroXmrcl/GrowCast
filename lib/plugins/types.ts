@@ -71,6 +71,14 @@ export type PluginMetricSpec = {
 };
 
 export type PluginPageShell = "site" | "none";
+/**
+ * How a site page is framed.
+ * - "site": the page fills the content column under the site header (default).
+ * - "workspace": the core renders the page inside the workspace board next to
+ *   the live camera (same frame as Dashboard and Energy). The page supplies only
+ *   its panels, placed with the `growcast-area-*` classes.
+ */
+export type PluginPageLayout = "site" | "workspace";
 export type PluginPageViewport = "site" | "broadcast";
 
 export type PluginPageBand = {
@@ -87,6 +95,8 @@ export type PluginPageSpec = {
     navOrder?: number;
     public?: boolean;
     shell?: PluginPageShell;
+    /** Declared layout. Absent means "site" unless a legacy fallback applies (lib/plugins/legacy-workspace.ts). */
+    layout?: PluginPageLayout;
     viewport?: PluginPageViewport;
     bands?: PluginPageBand[];
 };

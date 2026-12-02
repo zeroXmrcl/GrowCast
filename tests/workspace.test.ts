@@ -19,17 +19,24 @@ function src(rel: string): string {
 }
 
 describe("workspace morph", () => {
-    it("treats only / and plugin energy pages as workspace paths", () => {
+    it("treats / and the plugin pages the core lists as workspace paths", () => {
+        const hrefs = ["/p/ggs/energy", "/p/solar"];
         assert.equal(isWorkspacePath("/"), true);
-        assert.equal(isWorkspacePath("/p/ggs/energy"), true);
-        assert.equal(isWorkspacePath("/p/timelapse/gallery"), false);
-        assert.equal(isWorkspacePath("/grows"), false);
-        assert.equal(isWorkspacePath("/admin"), false);
-        assert.equal(isWorkspaceHandoff("/", "/p/ggs/energy"), true);
-        assert.equal(isWorkspaceHandoff("/p/ggs/energy", "/"), true);
-        assert.equal(isWorkspaceHandoff("/", "/"), false);
-        assert.equal(isWorkspaceHandoff("/p/timelapse/gallery", "/"), false);
-        assert.equal(isWorkspaceHandoff("/", "/p/timelapse/gallery"), false);
+        assert.equal(isWorkspacePath("/p/ggs/energy"), false, "no list, no plugin page");
+        assert.equal(isWorkspacePath("/p/ggs/energy", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar/", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar?range=24h", hrefs), true);
+        assert.equal(isWorkspacePath("/p/solar/settings", hrefs), false);
+        assert.equal(isWorkspacePath("/p/timelapse/gallery", hrefs), false);
+        assert.equal(isWorkspacePath("/grows", hrefs), false);
+        assert.equal(isWorkspacePath("/admin", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/", "/p/ggs/energy", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/p/ggs/energy", "/p/solar", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/p/ggs/energy", "/", hrefs), true);
+        assert.equal(isWorkspaceHandoff("/", "/", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/p/timelapse/gallery", "/", hrefs), false);
+        assert.equal(isWorkspaceHandoff("/", "/p/timelapse/gallery", hrefs), false);
         assert.equal(
             isPlainWorkspaceClick({
                 altKey: false,
@@ -53,12 +60,13 @@ describe("workspace morph", () => {
     });
 
     it("keeps OverlayCamera in the site shell and LiveTentRow on home", () => {
-        const layout = src(path.join("components", "site-shell.tsx"));
+        const layout = src(path.join("components", "site-shell-frame.tsx"));
         const frame = src(path.join("components", "workspace-frame.tsx"));
         const home = src(path.join("app", "(site)", "page.tsx"));
         assert.match(layout, /WorkspaceFrame/);
         assert.match(frame, /OverlayCamera/);
-        assert.match(frame, /isWorkspacePath\(pathname\)/);
+        assert.match(frame, /isWorkspace\(pathname\)/);
+        assert.match(frame, /useWorkspaceNav/);
         assert.match(frame, /growcast-dash-slot/);
         assert.match(frame, /growcast-energy-slot/);
         assert.doesNotMatch(frame, /lg:w-\[320px\]/);
@@ -67,6 +75,26 @@ describe("workspace morph", () => {
         assert.match(home, /PluginWidgets slot="dashboard"/);
         assert.match(home, /AiSummaryCard/);
         assert.match(home, /readAiSummaryPublic/);
+    });
+
+    it("mounts one site shell, so the camera survives Dashboard, Energy and plugin workspace pages", () => {
+        const site = src(path.join("app", "(site)", "layout.tsx"));
+        const pluginLayout = src(path.join("app", "(site)", "p", "[pluginId]", "[[...path]]", "layout.tsx"));
+        const shell = src(path.join("components", "site-shell.tsx"));
+        const shellFrame = src(path.join("components", "site-shell-frame.tsx"));
+        assert.match(site, /<SiteShell>/);
+        assert.doesNotMatch(pluginLayout, /import .*site-shell|<SiteShell/);
+        assert.doesNotMatch(pluginLayout, /import .*workspace-frame|<WorkspaceFrame/);
+        assert.match(shell, /listWorkspacePageHrefs/);
+        assert.match(shell, /listChromelessPageHrefs/);
+        assert.match(shellFrame, /chromelessHrefs/);
+        assert.match(shellFrame, /<WorkspaceFrame/);
+    });
+
+    it("keeps plugin ids out of the workspace helpers", () => {
+        assert.doesNotMatch(src(path.join("lib", "workspace.ts")), /ggs|solar/i);
+        assert.doesNotMatch(src(path.join("components", "workspace-frame.tsx")), /ggs|solar/i);
+        assert.doesNotMatch(src(path.join("components", "site-shell-frame.tsx")), /ggs|solar/i);
     });
 
     it("pairs dashboard and energy panels with shared view-transition names", () => {
@@ -103,7 +131,7 @@ describe("workspace morph", () => {
         const nav = src(path.join("components", "workspace-nav.tsx"));
         const footer = src(path.join("components", "site-footer.tsx"));
         assert.match(header, /useWorkspaceNav/);
-        assert.match(header, /isWorkspacePath\(item\.href\)/);
+        assert.match(header, /isWorkspace\(item\.href\)/);
         assert.match(header, /isPlainWorkspaceClick/);
         assert.match(nav, /router\.push/);
         assert.match(nav, /usePathname/);

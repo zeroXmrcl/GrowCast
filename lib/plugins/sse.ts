@@ -73,8 +73,10 @@ export function pluginLiveSseResponse(pluginId: string, request?: Request): Resp
     return new Response(stream, {
         headers: {
             "Content-Type": "text/event-stream",
-            "Cache-Control": "no-store",
-            Connection: "keep-alive",
+            "Cache-Control": "no-store, no-transform",
+            // Proxies must not buffer the stream. (`Connection: keep-alive` is
+            // invalid on HTTP/2 and was dropped.)
+            "X-Accel-Buffering": "no",
         },
     });
 }
