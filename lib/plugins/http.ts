@@ -6,8 +6,9 @@ import {recordPluginHeartbeat} from "@/lib/plugins/heartbeat";
 import {ingestPluginPayload} from "@/lib/plugins/ingest";
 import {loadHostModule} from "@/lib/plugins/first-party";
 import {getRegistryRecord, pluginExecutionError, pluginMayExecute} from "@/lib/plugins/registry";
+import {publicSeriesKeys, readPublicPluginLive} from "@/lib/plugins/public-live";
 import {pluginLiveSseResponse} from "@/lib/plugins/sse";
-import {readPluginLive, readPluginSeries} from "@/lib/plugins/store";
+import {readPluginSeries} from "@/lib/plugins/store";
 import {pluginDateOnly, pluginDateWindow} from "@/lib/plugins/windows";
 
 function noStoreJson(body: unknown, status = 200): Response {
@@ -104,7 +105,7 @@ export async function pluginPublicGetResponse(pluginIdParam: string): Promise<Re
     if (!discovered || !pluginMayExecute(record)) {
         return noStoreJson({error: "Unknown plugin"}, 404);
     }
-    const live = await readPluginLive(pluginId);
+    const live = await readPublicPluginLive(pluginId);
     return Response.json(live, {headers: {"Cache-Control": "no-store, must-revalidate"}});
 }
 
@@ -137,14 +138,15 @@ export async function pluginPublicDispatch(
 
 export async function pluginSeriesGetResponse(pluginId: string, keys: string[], window: string): Promise<Response> {
     const record = await getRegistryRecord(pluginId);
-    if (!pluginMayExecute(record)) {
+    const discovered = await findDiscoveredPlugin(pluginId);
+    if (!discovered || !pluginMayExecute(record)) {
         return noStoreJson({error: "Unknown plugin"}, 404);
     }
     const today = pluginDateOnly(Date.now());
     const days = window === "30d" ? pluginDateWindow(today, 30)
         : window === "7d" ? pluginDateWindow(today, 7)
             : [today];
-    const series = await readPluginSeries(pluginId, keys, days);
+    const series = await readPluginSeries(pluginId, publicSeriesKeys(discovered.manifest, keys), days);
     return noStoreJson({pluginId, window, series});
 }
 

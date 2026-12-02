@@ -19,6 +19,7 @@ import {
     type PluginNetworkPermission,
     type PluginPageSpec,
     type PluginPermissions,
+    type PluginPublicLive,
     type PluginRuntimeSpec,
     type PluginRuntimeType,
     type PluginUiSpec,
@@ -304,6 +305,49 @@ function parseMetrics(raw: unknown): Record<string, PluginMetricSpec> | string {
     return metrics;
 }
 
+function parsePublicLive(raw: unknown, metricKeys: Set<string>): PluginPublicLive | string {
+    if (raw === undefined) {
+        return {metrics: [], state: []};
+    }
+    if (!isRecord(raw)) {
+        return "publicLive must be an object";
+    }
+    if (raw.metrics !== undefined && !Array.isArray(raw.metrics)) {
+        return "publicLive.metrics must be an array";
+    }
+    if (raw.state !== undefined && !Array.isArray(raw.state)) {
+        return "publicLive.state must be an array";
+    }
+    const metrics: string[] = [];
+    const seenMetrics = new Set<string>();
+    for (const item of raw.metrics ?? []) {
+        if (typeof item !== "string" || !item.trim()) {
+            return "publicLive.metrics entries must be metric keys";
+        }
+        if (!metricKeys.has(item)) {
+            return `publicLive.metrics "${item}" is not a declared metric`;
+        }
+        if (seenMetrics.has(item)) {
+            continue;
+        }
+        seenMetrics.add(item);
+        metrics.push(item);
+    }
+    const state: string[] = [];
+    const seenState = new Set<string>();
+    for (const item of raw.state ?? []) {
+        if (typeof item !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(item)) {
+            return "publicLive.state entries must be identifiers";
+        }
+        if (seenState.has(item)) {
+            continue;
+        }
+        seenState.add(item);
+        state.push(item);
+    }
+    return {metrics, state};
+}
+
 function parseExports(raw: unknown): PluginExports | undefined | string {
     if (raw === undefined) {
         return undefined;
@@ -494,6 +538,10 @@ export function parsePluginManifest(raw: unknown): ManifestResult {
     if (typeof metrics === "string") {
         return {ok: false, error: metrics};
     }
+    const publicLive = parsePublicLive(raw.publicLive, new Set(Object.keys(metrics)));
+    if (typeof publicLive === "string") {
+        return {ok: false, error: publicLive};
+    }
     const exports = parseExports(raw.exports);
     if (typeof exports === "string") {
         return {ok: false, error: exports};
@@ -534,6 +582,7 @@ export function parsePluginManifest(raw: unknown): ManifestResult {
             permissions,
             config,
             metrics,
+            publicLive,
             exports,
             compat,
             installer,

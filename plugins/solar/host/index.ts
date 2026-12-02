@@ -8,8 +8,11 @@ import {findDiscoveredPlugin} from "@/lib/plugins/discovery";
 import {readPluginLive, readPluginSeries} from "@/lib/plugins/store";
 import type {PluginHostModule} from "@/lib/plugins/types";
 import {allocateSolarInstant, type AllocationMode, type BatteryDischargeOrigin} from "./allocation";
+import {batteryChargeFromW, houseSelfSufficiencyPct} from "./public";
 import {daysInMsRange, parseSolarRange, rangeWindowMs} from "./ranges";
 import {buildSolarView, growCycleFromCurrent} from "./view";
+
+export {toPublicLive} from "./public";
 
 const PLUGIN_ID = "growcast.solar";
 
@@ -79,6 +82,8 @@ export async function onIngest(
     state.tentEnergy = tentLive?.state ?? null;
     state.tentDevices = tentDevicesFromGgs(tentLive?.state ?? null);
     state.growCycle = growCycle;
+    state.batteryCharge = batteryChargeFromW(input.metrics["battery.power"] ?? null);
+    state.houseSelfSufficiencyPct = houseSelfSufficiencyPct(split.solarShareOfHouse);
     input.state = state;
 }
 

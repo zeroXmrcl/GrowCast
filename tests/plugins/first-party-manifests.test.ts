@@ -35,7 +35,7 @@ describe("first-party plugin.json files", () => {
         });
     }
 
-    it("defaults solar public tiles on and battery discharge to always-solar", (t) => {
+    it("defaults solar overlay widgets off and battery discharge to always-solar", (t) => {
         const manifestPath = path.join(process.cwd(), "plugins", "solar", "plugin.json");
         if (!existsSync(manifestPath)) {
             t.skip("growcast.solar is not in this checkout");
@@ -43,13 +43,30 @@ describe("first-party plugin.json files", () => {
         }
         const raw = JSON.parse(
             readFileSync(manifestPath, "utf8"),
-        ) as {config: Record<string, {default?: unknown}>};
-        assert.equal(raw.config.publicPv.default, true);
-        assert.equal(raw.config.publicBattery.default, true);
-        assert.equal(raw.config.publicGrid.default, true);
-        assert.equal(raw.config.publicTentShare.default, true);
+        ) as {
+            config: Record<string, {default?: unknown}>;
+            publicLive?: {metrics?: string[]; state?: string[]};
+        };
+        assert.equal(raw.config.publicPv, undefined);
         assert.equal(raw.config.overlayWidgets.default, false);
         assert.equal(raw.config.batteryDischargeOrigin.default, "always-solar");
+        assert.deepEqual(raw.publicLive?.metrics, [
+            "pv.power",
+            "battery.soc",
+            "tent.power",
+            "tent.from_pv",
+            "tent.from_battery",
+            "tent.from_grid",
+        ]);
+        assert.deepEqual(raw.publicLive?.state, [
+            "batteryCharge",
+            "houseSelfSufficiencyPct",
+            "status",
+        ]);
+        const widgets = (raw as {widgets?: Array<{id: string; slots: string[]}>}).widgets ?? [];
+        assert.deepEqual(widgets.find((widget) => widget.id === "energy-flow")?.slots, ["dashboard", "overlay"]);
+        assert.deepEqual(widgets.find((widget) => widget.id === "battery")?.slots, ["dashboard", "overlay"]);
+        assert.deepEqual(widgets.find((widget) => widget.id === "tent-solar-share")?.slots, ["overlay"]);
     });
 
     it("loads plugin UI through the import map, not a first-party Next import()", () => {

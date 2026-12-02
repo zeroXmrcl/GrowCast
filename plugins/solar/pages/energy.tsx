@@ -5,7 +5,7 @@ import {useAuth, usePluginLive} from "@growcast/plugin-sdk/ui";
 import {EnergyNow} from "@/plugins/solar/ui/energy-now";
 import {RangeBar} from "@/plugins/solar/ui/range-bar";
 import {StackedHistory} from "@/plugins/solar/ui/stacked-history";
-import {TentCostCard, TentDevicesCard, TentSplitCard} from "@/plugins/solar/ui/tent-panel";
+import {TentSplitCard} from "@/plugins/solar/ui/tent-panel";
 import {useSolarView} from "@/plugins/solar/ui/use-solar-view";
 import type {SolarRangeId} from "@/plugins/solar/ui/view-types";
 
@@ -51,19 +51,13 @@ export default function SolarEnergyPage() {
                         {view ? <RangeBar view={view} onChange={setRange} /> : null}
                     </div>
                 </header>
-                {view && range === "grow" && !view.grow.active ? (
+                {view && range === "grow" && !view.growRangeAvailable ? (
                     <p className="gc-solar-hint">{view.growDisabledHint ?? "This Grow is bound to the current grow start date. No grow is active, so the range is disabled."}</p>
                 ) : null}
                 {!view ? <p className="gc-solar-hint">Loading solar…</p> : null}
                 {view && range === "live" ? <EnergyNow view={view} /> : null}
                 {view && range !== "live" ? <StackedHistory view={view} /> : null}
-                {view ? (
-                    <div className="gc-split-grid">
-                        <TentSplitCard view={view} />
-                        <TentCostCard view={view} />
-                    </div>
-                ) : null}
-                {view ? <TentDevicesCard view={view} /> : null}
+                {view ? <TentSplitCard view={view} /> : null}
                 {role === "admin" ? (
                     <p className="gc-solar-hint">
                         <a href="/admin/plugins/growcast.solar">Solar connection settings</a>

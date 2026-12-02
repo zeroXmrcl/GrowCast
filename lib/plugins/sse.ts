@@ -1,3 +1,4 @@
+import {projectPublicLive, readPublicPluginLive} from "@/lib/plugins/public-live";
 import {readPluginLive} from "@/lib/plugins/store";
 import {PLUGIN_HEARTBEAT_MS, type PluginLiveState} from "@/lib/plugins/types";
 
@@ -44,10 +45,12 @@ export function pluginLiveSseResponse(pluginId: string, request?: Request): Resp
                 const payload = `event: ${event}\ndata: ${JSON.stringify(state)}\n\n`;
                 controller.enqueue(new TextEncoder().encode(payload));
             };
-            void readPluginLive(pluginId).then((state) => send("snapshot", state));
-            unsubscribe = subscribePluginLive(pluginId, (state) => send("snapshot", state));
+            void readPublicPluginLive(pluginId).then((state) => send("snapshot", state));
+            unsubscribe = subscribePluginLive(pluginId, (state) => {
+                void projectPublicLive(pluginId, state).then((publicState) => send("snapshot", publicState));
+            });
             timer = setInterval(() => {
-                void readPluginLive(pluginId).then((state) => send("heartbeat", state));
+                void readPublicPluginLive(pluginId).then((state) => send("heartbeat", state));
             }, PLUGIN_HEARTBEAT_MS);
             request?.signal.addEventListener("abort", () => {
                 closed = true;

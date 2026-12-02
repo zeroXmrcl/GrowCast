@@ -5,7 +5,6 @@ import {
     AdminBand,
     AdminBandGroup,
     AdminButton,
-    AdminCheckboxRow,
     AdminField,
     AdminInput,
     usePluginAdminState,
@@ -35,10 +34,6 @@ const VALUE = [
 
 const PREVIEW_STATE: SolarAdminState = {
     config: {
-        publicPv: true,
-        publicBattery: true,
-        publicGrid: true,
-        publicTentShare: true,
         host: "example.local",
         transport: "rest",
         intervalS: 10,
@@ -99,35 +94,6 @@ export default function AdminSolarPage({preview = false}: {preview?: boolean} = 
 
     return (
         <AdminBandGroup>
-            <AdminBand id="public" title="Public data">
-                <p className="mb-3 text-sm text-(--admin-muted)">Shown on the public dashboard and stream overlay.</p>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <AdminCheckboxRow
-                        label="PV power"
-                        description="Live watts and daily production."
-                        checked={cfg.publicPv !== false}
-                        onChange={(event) => setField("publicPv", event.currentTarget.checked)}
-                    />
-                    <AdminCheckboxRow
-                        label="Battery"
-                        description="SoC and charge / discharge."
-                        checked={cfg.publicBattery !== false}
-                        onChange={(event) => setField("publicBattery", event.currentTarget.checked)}
-                    />
-                    <AdminCheckboxRow
-                        label="Grid"
-                        description="Import and export."
-                        checked={cfg.publicGrid !== false}
-                        onChange={(event) => setField("publicGrid", event.currentTarget.checked)}
-                    />
-                    <AdminCheckboxRow
-                        label="Tent solar share"
-                        description="Solar vs grid split of the tent."
-                        checked={cfg.publicTentShare !== false}
-                        onChange={(event) => setField("publicTentShare", event.currentTarget.checked)}
-                    />
-                </div>
-            </AdminBand>
             <AdminBand id="adapter" title="Adapter and system">
                 <p className="mb-3 text-sm text-(--admin-muted)">{String(cfg.host ?? "").trim() ? "Home energy system over a local REST JSON API. Modbus/TCP is the fallback." : "Not configured: set the host"}</p>
                 <div className="grid gap-4 sm:grid-cols-2">

@@ -47,4 +47,24 @@ describe("plugin manifest", () => {
         });
         assert.equal(parsed.ok, false);
     });
+
+    it("defaults publicLive to an empty allowlist", () => {
+        const parsed = parsePluginManifest(SAMPLE_MANIFEST);
+        assert.equal(parsed.ok, true);
+        if (parsed.ok) {
+            assert.deepEqual(parsed.value.publicLive, {metrics: [], state: []});
+        }
+    });
+
+    it("accepts a declared publicLive allowlist", () => {
+        const parsed = parsePluginManifest({
+            ...SAMPLE_MANIFEST,
+            publicLive: {metrics: ["pv.power", "battery.soc"], state: ["status"]},
+        });
+        assert.equal(parsed.ok, true);
+        if (parsed.ok) {
+            assert.deepEqual(parsed.value.publicLive.metrics, ["pv.power", "battery.soc"]);
+            assert.deepEqual(parsed.value.publicLive.state, ["status"]);
+        }
+    });
 });

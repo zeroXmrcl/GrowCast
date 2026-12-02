@@ -24,6 +24,10 @@
     { "id": "stat", "title": "Example stat", "slots": ["dashboard"], "size": "1x1" }
   ],
   "permissions": { "network": "none", "publicPages": true },
+  "publicLive": {
+    "metrics": ["example.value"],
+    "state": []
+  },
   "config": {
     "intervalS": { "type": "integer", "min": 5, "max": 300, "default": 10 }
   },
