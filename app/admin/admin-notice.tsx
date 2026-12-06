@@ -47,7 +47,7 @@ const NOTICES: Record<AdminNoticeId, NoticeContent> = {
     archive_not_confirmed: {
         tone: "warning",
         title: "Archive not confirmed",
-        body: "Tick the confirmation checkbox to complete and archive the grow.",
+        body: "Confirm in the archive dialog to complete and archive the grow.",
     },
     uploaded: {tone: "success", title: "Pictures uploaded", body: "Done."},
     uploaded_partial: {
@@ -137,6 +137,21 @@ const NOTICES: Record<AdminNoticeId, NoticeContent> = {
         tone: "danger",
         title: "Delete failed",
         body: "Could not delete the archive. Review logs and try again.",
+    },
+    archive_reopened: {
+        tone: "success",
+        title: "Grow reopened",
+        body: "This archive was copied back to the current grow. The archive itself was kept.",
+    },
+    archive_reopen_failed: {
+        tone: "danger",
+        title: "Reopen failed",
+        body: "Could not restore this archive as the current grow. Review logs and try again.",
+    },
+    archive_reopen_not_confirmed: {
+        tone: "warning",
+        title: "Reopen not confirmed",
+        body: "Tick the confirmation checkbox to replace the current grow with this archive.",
     },
     ai_summary_ready: {
         tone: "success",

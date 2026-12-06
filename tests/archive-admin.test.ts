@@ -208,6 +208,10 @@ describe("parseArchiveEditForm", () => {
             seededAt: "2026-01-01",
             harvestedAt: "2026-04-20",
             yieldGrams: 99,
+            wetWeightGrams: null,
+            dryWeightGrams: 99,
+            dryingDays: null,
+            rating: null,
             finalNotes: "notes",
         });
     });

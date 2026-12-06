@@ -117,7 +117,7 @@ export async function readPluginLive(pluginId: string, nowMs = Date.now()): Prom
     };
 }
 
-export {appendPluginSeries} from "@/lib/plugins/series";
+export {appendPluginSeries, listSeriesDayFiles} from "@/lib/plugins/series";
 
 export async function readPluginSeries(
     pluginId: string,

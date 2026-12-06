@@ -7,7 +7,9 @@ import {clearPendingAdminLogin, loginAdmin, requireAdmin, verifyAdminSecondFacto
 import {parseAdminSettingsForm, parseCompleteGrowForm} from "@/lib/admin/parse-grow-form";
 import {saveAdminSettings} from "@/lib/admin/save-settings";
 import type {AdminActionResult} from "@/lib/admin/action-result";
-import {completeCurrentGrow} from "@/lib/archives";
+import {completeCurrentGrow, type HarvestPhotoUpload} from "@/lib/archives";
+import {encodeUploadedImage} from "@/lib/image-encode";
+import {MAX_UPLOAD_FILE_BYTES} from "@/lib/media-library";
 import {clientIdentityKey, loginRateLimitKey, secondFactorRateLimitKey} from "@/lib/request-trust";
 import {hasXaiApiKey} from "@/lib/ai-summary/config";
 import {generateDailyAiSummary} from "@/lib/ai-summary/generate";
@@ -101,6 +103,30 @@ export async function saveGrowAction(formData: FormData): Promise<AdminActionRes
     });
 }
 
+const MAX_HARVEST_PHOTOS = 16;
+
+function isNonEmptyUpload(entry: FormDataEntryValue): entry is File {
+    if (typeof entry === "string") {
+        return false;
+    }
+    return typeof entry.size === "number" && entry.size > 0 && typeof entry.arrayBuffer === "function";
+}
+
+async function harvestPhotosFromForm(formData: FormData): Promise<HarvestPhotoUpload[]> {
+    const files = formData.getAll("harvestPhotos").filter(isNonEmptyUpload).slice(0, MAX_HARVEST_PHOTOS);
+    const photos: HarvestPhotoUpload[] = [];
+    for (const file of files) {
+        if (file.size > MAX_UPLOAD_FILE_BYTES) {
+            continue;
+        }
+        const encoded = await encodeUploadedImage(Buffer.from(await file.arrayBuffer()));
+        if (encoded.ok) {
+            photos.push({bytes: encoded.value.data, extension: encoded.value.extension});
+        }
+    }
+    return photos;
+}
+
 export async function completeGrowAction(formData: FormData): Promise<AdminActionResult> {
     return withNextRequestLogContext("/admin/archives", async () => {
         await requireAdmin();
@@ -110,7 +136,8 @@ export async function completeGrowAction(formData: FormData): Promise<AdminActio
         }
 
         const input = parseCompleteGrowForm(formData);
-        const result = await completeCurrentGrow(input);
+        const harvestPhotos = await harvestPhotosFromForm(formData);
+        const result = await completeCurrentGrow({...input, harvestPhotos});
 
         if (!result.ok) {
             logAdminGrowArchiveFailed({err: sanitizeError(result.error)});

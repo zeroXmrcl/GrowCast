@@ -240,7 +240,73 @@ export type PluginArchiveContext = {
     destDir: string;
     growId: string;
     seededAt: string;
+    harvestedAt: string;
     archivedAt: string;
+};
+
+export const PLUGIN_GROW_ARCHIVE_VERSION = 1;
+
+export type ArchiveStat = {
+    label: string;
+    value: string;
+    hint?: string;
+};
+
+export type ArchiveSeriesPoint = {
+    t: string;
+    value: number | null;
+};
+
+export type ArchiveSeriesLine = {
+    key: string;
+    label: string;
+    color?: string;
+    unit?: string;
+    points: ArchiveSeriesPoint[];
+};
+
+export type ArchiveGalleryItem = {
+    src: string;
+    alt?: string;
+};
+
+export type ArchiveAiDay = {
+    date: string;
+    score: number;
+    rating: string;
+    headline: string;
+    summary: string;
+    recommendations: string[];
+};
+
+export type ArchiveWidget =
+    | {id: string; kind: "stats"; title: string; order?: number; stats: ArchiveStat[]}
+    | {id: string; kind: "note"; title: string; order?: number; text: string}
+    | {id: string; kind: "markdown"; title: string; order?: number; markdown: string}
+    | {
+          id: string;
+          kind: "series";
+          title: string;
+          order?: number;
+          stacked?: boolean;
+          unit?: string;
+          series: ArchiveSeriesLine[];
+      }
+    | {id: string; kind: "gallery"; title: string; order?: number; items: ArchiveGalleryItem[]}
+    | {id: string; kind: "video"; title: string; order?: number; src: string}
+    | {id: string; kind: "ai-days"; title: string; order?: number; days: ArchiveAiDay[]};
+
+/**
+ * Snapshot a plugin returns when a grow is archived. Core stores this with the
+ * grow and renders `widgets` later without loading the plugin UI bundle.
+ */
+export type PluginGrowArchive = {
+    version: typeof PLUGIN_GROW_ARCHIVE_VERSION;
+    pluginId: string;
+    pluginName: string;
+    title: string;
+    files: string[];
+    widgets: ArchiveWidget[];
 };
 
 export type PluginClimatePoint = {
@@ -324,7 +390,21 @@ export type PluginHostModule = {
     handleAction?: (request: Request, remainder: string) => Promise<Response>;
     handlePublic?: (request: Request, remainder: string) => Promise<Response>;
     onBoot?: () => Promise<void>;
-    onGrowArchived?: (ctx: PluginArchiveContext) => Promise<void>;
+    /**
+     * Preferred grow-archive hook. Called when a grow is ended. Write raw files
+     * under `ctx.destDir` (typically `plugins/<id>/…`) and return widgets plus
+     * the relative file list. Return null when this plugin has nothing for the grow.
+     */
+    archiveGrow?: (
+        ctx: PluginArchiveContext,
+    ) => Promise<PluginGrowArchive | null | void>;
+    /**
+     * Legacy alias of `archiveGrow`. Still invoked when `archiveGrow` is absent.
+     * May return a `PluginGrowArchive` or write files and return void.
+     */
+    onGrowArchived?: (
+        ctx: PluginArchiveContext,
+    ) => Promise<PluginGrowArchive | null | void>;
     onGrowReset?: () => Promise<void>;
     archiveMediaSources?: () => PluginMediaSources | Promise<PluginMediaSources>;
     climatePointsForWindow?: (startMs: number, endMs: number) => Promise<PluginClimatePoint[]>;

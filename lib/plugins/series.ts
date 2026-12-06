@@ -154,6 +154,27 @@ async function lastWrittenMs(pluginId: string): Promise<number> {
     return Number.NEGATIVE_INFINITY;
 }
 
+export async function listSeriesDayFiles(
+    pluginId: string,
+): Promise<Array<{day: string; fileName: string; absPath: string}>> {
+    const dir = pluginSeriesDir(pluginId);
+    let names: string[] = [];
+    try {
+        names = await readdir(dir);
+    } catch {
+        return [];
+    }
+    const files: Array<{day: string; fileName: string; absPath: string}> = [];
+    for (const name of names) {
+        const match = /^(\d{4}-\d{2}-\d{2})\.(json|jsonl)$/.exec(name);
+        if (!match) {
+            continue;
+        }
+        files.push({day: match[1], fileName: name, absPath: path.join(dir, name)});
+    }
+    return files.sort((a, b) => a.fileName.localeCompare(b.fileName));
+}
+
 export async function readSeriesDay(pluginId: string, day: string): Promise<SeriesSample[]> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
         return [];

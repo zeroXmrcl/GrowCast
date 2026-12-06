@@ -8,13 +8,18 @@ import {CompleteGrowPanel} from "@/app/admin/complete-grow-panel";
 import {isAdminAuthenticated} from "@/lib/admin-auth";
 import {listArchivedGrows} from "@/lib/archives";
 import {getCurrentGrow} from "@/lib/db";
+import {listArchiveCandidatePlugins} from "@/lib/plugins/hooks";
 
 export default async function AdminArchivesPage() {
     if (!(await isAdminAuthenticated())) {
         redirect("/admin");
     }
 
-    const [archives, grow] = await Promise.all([listArchivedGrows(), getCurrentGrow()]);
+    const [archives, grow, plugins] = await Promise.all([
+        listArchivedGrows(),
+        getCurrentGrow(),
+        listArchiveCandidatePlugins(),
+    ]);
 
     return (
         <AdminChrome
@@ -23,7 +28,11 @@ export default async function AdminArchivesPage() {
             actions={<AdminSignOutButton/>}
         >
             <AdminBandGroup>
-                <CompleteGrowPanel growId={grow.id} completeAction={completeGrowAction}/>
+                <CompleteGrowPanel
+                    growId={grow.id}
+                    plugins={plugins}
+                    completeAction={completeGrowAction}
+                />
 
                 <AdminBand id="past" title="Past grows">
                     {archives.length === 0 ? (
