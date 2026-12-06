@@ -96,17 +96,17 @@ describe("admin settings bands", () => {
         }
         const archives = src(path.join("app", "admin", "archives", "page.tsx"))
             + src(path.join("app", "admin", "complete-grow-panel.tsx"));
-        assert.match(archives, /title="Complete Grow"/);
+        assert.match(archives, /title="Archive grow"/);
         assert.match(archives, /title="Past grows"/);
         const editor = src(path.join("app", "admin", "archives", "[archiveId]", "page.tsx"));
-        for (const title of ["Details", "Snapshots", "Pictures", "Timelapse", "Danger Zone"]) {
+        for (const title of ["Details", "Snapshots", "Pictures", "Harvest photos", "Timelapse", "Reopen grow", "Danger Zone"]) {
             assert.match(editor, new RegExp(`title="${title}"`));
         }
     });
 
     it("lists those bands in the open sidebar section", () => {
         const nav = src(path.join("app", "admin", "admin-section-nav.tsx"));
-        for (const label of ["General", "OBS", "Complete Grow", "Danger Zone"]) {
+        for (const label of ["General", "OBS", "Archive grow", "Danger Zone"]) {
             assert.match(nav, new RegExp(`label: "${label}"`));
         }
         const restream = src(path.join("plugins", "restream", "plugin.json"));

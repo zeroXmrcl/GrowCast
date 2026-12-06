@@ -1,5 +1,6 @@
 import type {ArchiveEditInput, CompleteGrowInput} from "@/lib/archives";
 import type {GrowUpdateInput} from "@/lib/db";
+import {isPluginId} from "@/lib/plugins/ids";
 import {parseOverlayLayout} from "@/lib/overlay-layout";
 import {parseOverlayStream} from "@/lib/overlay-stream";
 import {parseOverlayScalePct} from "@/lib/overlay-scale";
@@ -113,24 +114,50 @@ export function parseStreamSettingsForm(formData: FormData): AdminSettingsFormRe
     };
 }
 
+function parseRating(value: FormDataEntryValue | null): number | null {
+    const parsed = toOptionalNumber(value);
+    if (parsed === null || !Number.isInteger(parsed) || parsed < 1 || parsed > 5) {
+        return null;
+    }
+    return parsed;
+}
+
 export function parseCompleteGrowForm(formData: FormData): CompleteGrowInput {
     const expectedGrowId = fieldString(formData, "growId").trim();
+    const dryWeightGrams = toOptionalNumber(formData.get("dryWeightGrams"))
+        ?? toOptionalNumber(formData.get("yieldGrams"));
+    const submitted = fieldString(formData, "archivePluginsSubmitted") === "1";
+    const pluginIds = formData
+        .getAll("archivePlugin")
+        .map((value) => String(value).trim())
+        .filter((value) => isPluginId(value));
     return {
         harvestedAt: fieldString(formData, "harvestedAt"),
-        yieldGrams: toOptionalNumber(formData.get("yieldGrams")),
+        yieldGrams: dryWeightGrams,
+        wetWeightGrams: toOptionalNumber(formData.get("wetWeightGrams")),
+        dryWeightGrams,
+        dryingDays: toOptionalNumber(formData.get("dryingDays")),
+        rating: parseRating(formData.get("rating")),
         finalNotes: fieldString(formData, "finalNotes"),
         ...(expectedGrowId.length > 0 ? {expectedGrowId} : {}),
+        ...(submitted ? {pluginIds} : {}),
     };
 }
 
 export function parseArchiveEditForm(formData: FormData): ArchiveEditInput {
+    const dryWeightGrams = toOptionalNumber(formData.get("dryWeightGrams"))
+        ?? toOptionalNumber(formData.get("yieldGrams"));
     return {
         name: fieldString(formData, "name"),
         plant: fieldString(formData, "plant"),
         strain: fieldString(formData, "strain"),
         seededAt: fieldString(formData, "seededAt"),
         harvestedAt: fieldString(formData, "harvestedAt"),
-        yieldGrams: toOptionalNumber(formData.get("yieldGrams")),
+        yieldGrams: dryWeightGrams,
+        wetWeightGrams: toOptionalNumber(formData.get("wetWeightGrams")),
+        dryWeightGrams,
+        dryingDays: toOptionalNumber(formData.get("dryingDays")),
+        rating: parseRating(formData.get("rating")),
         finalNotes: fieldString(formData, "finalNotes"),
     };
 }

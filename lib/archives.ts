@@ -1,5 +1,5 @@
 import {randomBytes} from "node:crypto";
-import {copyFile, mkdir, readdir, readFile, rename, rm, unlink} from "node:fs/promises";
+import {copyFile, cp, mkdir, readdir, readFile, rename, rm, unlink, writeFile} from "node:fs/promises";
 import {atomicWriteFile} from "@/lib/atomic-file";
 import path from "node:path";
 import {withGrowWriteLock} from "@/lib/grow-write-lock";
@@ -15,11 +15,15 @@ import {isDateOnly, todayDateOnly} from "@/lib/date-only";
 import {pathExists} from "@/lib/path-exists";
 import {deleteSnapshotThumbs} from "@/lib/snapshot-thumb";
 import {mediaCollectionDir} from "@/lib/media-library";
+import {normalizePluginGrowArchives} from "@/lib/plugins/archive-contract";
 import {
     collectPluginMediaSources,
     runPluginGrowArchived,
     runPluginGrowReset,
 } from "@/lib/plugins/hooks";
+import {isPluginId} from "@/lib/plugins/ids";
+import {pluginDataDir} from "@/lib/plugins/paths";
+import type {PluginGrowArchive} from "@/lib/plugins/types";
 import {AiSummaryCopyError, resetAiSummaryCurrentLocked, stageAiSummaryArchive} from "@/lib/ai-summary/archive";
 import {logAiSummary} from "@/lib/ai-summary/log";
 import {sanitizeError} from "@/lib/logging/redact";
@@ -31,7 +35,13 @@ import {
 
 export type ArchiveCompletion = {
     harvestedAt: string;
+    /** @deprecated Use dryWeightGrams. Kept so existing archives keep working. */
     yieldGrams: number | null;
+    wetWeightGrams: number | null;
+    dryWeightGrams: number | null;
+    dryingDays: number | null;
+    /** Whole-number rating from 1 (poor) to 5 (excellent). */
+    rating: number | null;
     finalNotes: string;
 };
 
@@ -39,6 +49,7 @@ export type ArchivedGrowMedia = {
     snapshotCount: number;
     hasTimelapse: boolean;
     pictureCount: number;
+    harvestCount: number;
 };
 
 export type ArchivedGrow = {
@@ -47,10 +58,26 @@ export type ArchivedGrow = {
     completion: ArchiveCompletion;
     media: ArchivedGrowMedia;
     grow: GrowRecord;
+    pluginArchives: PluginGrowArchive[];
 };
 
-export type CompleteGrowInput = ArchiveCompletion & {
+export type HarvestPhotoUpload = {
+    bytes: Buffer;
+    extension: "webp" | "jpeg" | "png";
+};
+
+export type CompleteGrowInput = {
+    harvestedAt: string;
+    yieldGrams: number | null;
+    wetWeightGrams?: number | null;
+    dryWeightGrams?: number | null;
+    dryingDays?: number | null;
+    rating?: number | null;
+    finalNotes: string;
     expectedGrowId?: string;
+    /** Installed plugins to archive. Omit to archive every candidate. */
+    pluginIds?: string[];
+    harvestPhotos?: HarvestPhotoUpload[];
 };
 
 export type CompleteGrowWarning = "media_cleanup_failed" | "reset_failed" | "reset_retried";
@@ -59,7 +86,7 @@ export type CompleteGrowResult =
     | {ok: true; archive: ArchivedGrow; warning?: CompleteGrowWarning}
     | {ok: false; error: string};
 
-export const ARCHIVE_MEDIA_KINDS = ["snapshots", "timelapse", "pictures"] as const;
+export const ARCHIVE_MEDIA_KINDS = ["snapshots", "timelapse", "pictures", "harvest"] as const;
 export type ArchiveMediaKind = (typeof ARCHIVE_MEDIA_KINDS)[number];
 
 export function isArchiveMediaKind(value: string): value is ArchiveMediaKind {
@@ -91,8 +118,8 @@ function archiveGrowFile(archiveId: string): string {
     return path.join(archivesDir(), archiveId, "grow.json");
 }
 
-async function defaultMediaSources(): Promise<ArchiveMediaSources> {
-    const plugin = await collectPluginMediaSources();
+async function defaultMediaSources(pluginIds?: string[]): Promise<ArchiveMediaSources> {
+    const plugin = await collectPluginMediaSources(pluginIds);
     return {
         snapshotsDir: plugin.snapshotsDir ?? "",
         timelapseDir: plugin.timelapseDir ?? "",
@@ -120,18 +147,40 @@ export function archiveMediaUrl(
     return `/api/archives/${archiveId}/${kind}/${encodeURIComponent(filename)}`;
 }
 
+function optionalGrams(value: number | null | undefined): number | null {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function optionalDays(value: number | null | undefined): number | null {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function optionalRating(value: number | null | undefined): number | null {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5
+        ? value
+        : null;
+}
+
 function normalizeCompletion(
-    input: {harvestedAt: string; yieldGrams: number | null; finalNotes: string},
+    input: {
+        harvestedAt: string;
+        yieldGrams?: number | null;
+        wetWeightGrams?: number | null;
+        dryWeightGrams?: number | null;
+        dryingDays?: number | null;
+        rating?: number | null;
+        finalNotes: string;
+    },
     fallbackHarvestedAt: string,
 ): ArchiveCompletion {
+    const dry = optionalGrams(input.dryWeightGrams) ?? optionalGrams(input.yieldGrams);
     return {
         harvestedAt: isDateOnly(input.harvestedAt) ? input.harvestedAt : fallbackHarvestedAt,
-        yieldGrams:
-            typeof input.yieldGrams === "number" &&
-            Number.isFinite(input.yieldGrams) &&
-            input.yieldGrams >= 0
-                ? input.yieldGrams
-                : null,
+        yieldGrams: dry,
+        wetWeightGrams: optionalGrams(input.wetWeightGrams),
+        dryWeightGrams: dry,
+        dryingDays: optionalDays(input.dryingDays),
+        rating: optionalRating(input.rating),
         finalNotes: input.finalNotes.trim(),
     };
 }
@@ -227,22 +276,31 @@ function normalizeArchivedGrow(raw: unknown, archiveId: string): ArchivedGrow | 
     const completion = isRecord(raw.completion) ? raw.completion : {};
     const media = isRecord(raw.media) ? raw.media : {};
     const rawYield = completion.yieldGrams;
+    const yieldGrams =
+        typeof rawYield === "number" && Number.isFinite(rawYield) ? rawYield : null;
+    const dryWeightGrams = optionalGrams(completion.dryWeightGrams as number | null) ?? yieldGrams;
+    const wetWeightGrams = optionalGrams(completion.wetWeightGrams as number | null);
 
     return {
         archiveId,
         archivedAt: asString(raw.archivedAt),
         completion: {
             harvestedAt: asString(completion.harvestedAt),
-            yieldGrams:
-                typeof rawYield === "number" && Number.isFinite(rawYield) ? rawYield : null,
+            yieldGrams: dryWeightGrams,
+            wetWeightGrams,
+            dryWeightGrams,
+            dryingDays: optionalDays(completion.dryingDays as number | null),
+            rating: optionalRating(completion.rating as number | null),
             finalNotes: asString(completion.finalNotes),
         },
         media: {
             snapshotCount: asNumber(media.snapshotCount, 0),
             hasTimelapse: asBoolean(media.hasTimelapse, false),
             pictureCount: asNumber(media.pictureCount, 0),
+            harvestCount: asNumber(media.harvestCount, 0),
         },
         grow: normalizeGrowRecord(raw.grow),
+        pluginArchives: normalizePluginGrowArchives(raw.pluginArchives),
     };
 }
 
@@ -305,6 +363,19 @@ export async function getArchivePictureFiles(archiveId: string): Promise<string[
     );
 }
 
+export async function getArchiveHarvestFiles(archiveId: string): Promise<string[]> {
+    if (!isValidArchiveId(archiveId)) {
+        return [];
+    }
+    const files = await listFilesByExtension(
+        archiveMediaDir(archiveId, "harvest"),
+        IMAGE_EXTENSIONS,
+    );
+    return files.sort((a, b) =>
+        a.localeCompare(b, undefined, {numeric: true, sensitivity: "base"}),
+    );
+}
+
 export async function getArchiveTimelapseFile(archiveId: string): Promise<string | null> {
     if (!isValidArchiveId(archiveId)) {
         return null;
@@ -330,7 +401,7 @@ export async function completeCurrentGrow(
     sources?: ArchiveMediaSources,
     resetLiveGrow?: ResetLiveGrow,
 ): Promise<CompleteGrowResult> {
-    const resolved = sources ?? await defaultMediaSources();
+    const resolved = sources ?? await defaultMediaSources(input.pluginIds);
     return withGrowWriteLock(() => completeCurrentGrowUnlocked(input, resolved, resetLiveGrow));
 }
 
@@ -349,11 +420,30 @@ async function removeLiveMedia(sources: ArchiveMediaSources): Promise<void> {
     }
 }
 
+async function writeHarvestPhotos(
+    stagingRoot: string,
+    photos: HarvestPhotoUpload[] | undefined,
+): Promise<number> {
+    const dir = path.join(stagingRoot, "harvest");
+    await mkdir(dir, {recursive: true});
+    if (!photos || photos.length === 0) {
+        return 0;
+    }
+    let count = 0;
+    for (const photo of photos) {
+        const name = `harvest-${randomBytes(6).toString("hex")}.${photo.extension}`;
+        await writeFile(path.join(dir, name), photo.bytes);
+        count += 1;
+    }
+    return count;
+}
+
 async function retryLiveReset(
     already: ArchivedGrow,
     grow: GrowRecord,
     sources: ArchiveMediaSources,
     resetLiveGrow?: ResetLiveGrow,
+    pluginIds?: string[],
 ): Promise<CompleteGrowResult> {
     const reset = resetLiveGrow ?? ((current: GrowRecord) => replaceCurrentGrow(buildNextGrow(current)));
     try {
@@ -362,7 +452,7 @@ async function retryLiveReset(
         return {ok: true, archive: already, warning: "reset_failed"};
     }
     try {
-        await runPluginGrowReset();
+        await runPluginGrowReset(pluginIds);
     } catch {
         /* plugin reset is best-effort after archive */
     }
@@ -390,7 +480,7 @@ async function completeCurrentGrowUnlocked(
     }
     const already = await findArchiveForGrowId(grow.id);
     if (already) {
-        return retryLiveReset(already, grow, sources, resetLiveGrow);
+        return retryLiveReset(already, grow, sources, resetLiveGrow, input.pluginIds);
     }
 
     const archiveId = await reserveArchiveId(grow.name);
@@ -405,16 +495,19 @@ async function completeCurrentGrowUnlocked(
         const timelapseFiles = await listFilesByExtension(sources.timelapseDir, VIDEO_EXTENSIONS);
         const pictureFiles = await listFilesByExtension(sources.picturesDir, IMAGE_EXTENSIONS);
 
+        const completion = normalizeCompletion(input, todayDateOnly());
         const archive: ArchivedGrow = {
             archiveId,
             archivedAt: new Date().toISOString(),
-            completion: normalizeCompletion(input, todayDateOnly()),
+            completion,
             media: {
                 snapshotCount: snapshotFiles.length,
                 hasTimelapse: timelapseFiles.length > 0,
                 pictureCount: pictureFiles.length,
+                harvestCount: 0,
             },
             grow,
+            pluginArchives: [],
         };
 
         for (const kind of ARCHIVE_MEDIA_KINDS) {
@@ -424,13 +517,15 @@ async function completeCurrentGrowUnlocked(
         await copyFiles(sources.snapshotsDir, snapshotFiles, path.join(stagingRoot, "snapshots"));
         await copyFiles(sources.timelapseDir, timelapseFiles, path.join(stagingRoot, "timelapse"));
         await copyFiles(sources.picturesDir, pictureFiles, path.join(stagingRoot, "pictures"));
-        await runPluginGrowArchived({
+        archive.media.harvestCount = await writeHarvestPhotos(stagingRoot, input.harvestPhotos);
+        archive.pluginArchives = await runPluginGrowArchived({
             archiveId,
             destDir: stagingRoot,
             growId: grow.id,
             seededAt: grow.details.seededAt,
+            harvestedAt: completion.harvestedAt,
             archivedAt: archive.archivedAt,
-        });
+        }, input.pluginIds);
         await stageAiSummaryArchive(stagingRoot, grow.id, archive.archivedAt, grow.details.seededAt);
         await atomicWriteFile(
             path.join(stagingRoot, "grow.json"),
@@ -444,7 +539,7 @@ async function completeCurrentGrowUnlocked(
             return {ok: true, archive, warning: "reset_failed"};
         }
         try {
-            await runPluginGrowReset();
+            await runPluginGrowReset(input.pluginIds);
         } catch {
             /* plugin reset is best-effort after archive */
         }
@@ -495,6 +590,10 @@ export type ArchiveEditInput = {
     seededAt: string;
     harvestedAt: string;
     yieldGrams: number | null;
+    wetWeightGrams?: number | null;
+    dryWeightGrams?: number | null;
+    dryingDays?: number | null;
+    rating?: number | null;
     finalNotes: string;
 };
 
@@ -514,7 +613,15 @@ export async function updateArchivedGrow(
     // The archiveId (and its name-based slug) stays stable so public URLs keep working.
     const next: ArchivedGrow = {
         ...existing,
-        completion: normalizeCompletion(edits, existing.completion.harvestedAt),
+        completion: normalizeCompletion({
+            harvestedAt: edits.harvestedAt,
+            yieldGrams: edits.yieldGrams,
+            wetWeightGrams: edits.wetWeightGrams,
+            dryWeightGrams: edits.dryWeightGrams,
+            dryingDays: edits.dryingDays,
+            rating: edits.rating,
+            finalNotes: edits.finalNotes,
+        }, existing.completion.harvestedAt),
         grow: {
             ...existing.grow,
             name: edits.name.trim() || existing.grow.name,
@@ -538,15 +645,17 @@ export async function updateArchivedGrow(
 }
 
 async function recountArchiveMedia(archiveId: string): Promise<ArchivedGrowMedia> {
-    const [snapshots, pictures, videos] = await Promise.all([
+    const [snapshots, pictures, harvest, videos] = await Promise.all([
         listFilesByExtension(archiveMediaDir(archiveId, "snapshots"), IMAGE_EXTENSIONS),
         listFilesByExtension(archiveMediaDir(archiveId, "pictures"), IMAGE_EXTENSIONS),
+        listFilesByExtension(archiveMediaDir(archiveId, "harvest"), IMAGE_EXTENSIONS),
         listFilesByExtension(archiveMediaDir(archiveId, "timelapse"), VIDEO_EXTENSIONS),
     ]);
 
     return {
         snapshotCount: snapshots.length,
         pictureCount: pictures.length,
+        harvestCount: harvest.length,
         hasTimelapse: videos.length > 0,
     };
 }
@@ -627,4 +736,80 @@ export async function deleteArchivedGrow(archiveId: string): Promise<DeleteArchi
     } catch {
         return {ok: false, error: "delete_failed"};
     }
+}
+
+export type ReopenArchivedGrowResult =
+    | {ok: true; grow: GrowRecord}
+    | {ok: false; error: "not_found" | "reopen_failed"};
+
+async function copyDirFiles(
+    sourceDir: string,
+    destinationDir: string,
+    extensions: Set<string>,
+): Promise<void> {
+    if (!destinationDir) {
+        return;
+    }
+    const names = await listFilesByExtension(sourceDir, extensions);
+    if (names.length === 0) {
+        return;
+    }
+    await mkdir(destinationDir, {recursive: true});
+    await copyFiles(sourceDir, names, destinationDir);
+}
+
+async function restorePluginArchiveFiles(archiveId: string): Promise<void> {
+    const sourceRoot = path.join(archivesDir(), archiveId, "plugins");
+    let entries;
+    try {
+        entries = await readdir(sourceRoot, {withFileTypes: true});
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (!entry.isDirectory() || !isPluginId(entry.name)) {
+            continue;
+        }
+        await cp(path.join(sourceRoot, entry.name), pluginDataDir(entry.name), {
+            recursive: true,
+            force: true,
+        });
+    }
+}
+
+async function reopenArchivedGrowUnlocked(archiveId: string): Promise<ReopenArchivedGrowResult> {
+    const archive = await getArchivedGrow(archiveId);
+    if (!archive) {
+        return {ok: false, error: "not_found"};
+    }
+    try {
+        await replaceCurrentGrow(archive.grow);
+        const live = await collectPluginMediaSources();
+        await copyDirFiles(
+            archiveMediaDir(archiveId, "snapshots"),
+            live.snapshotsDir ?? "",
+            IMAGE_EXTENSIONS,
+        );
+        await copyDirFiles(
+            archiveMediaDir(archiveId, "timelapse"),
+            live.timelapseDir ?? "",
+            VIDEO_EXTENSIONS,
+        );
+        await copyDirFiles(
+            archiveMediaDir(archiveId, "pictures"),
+            mediaCollectionDir("dashboard"),
+            IMAGE_EXTENSIONS,
+        );
+        await restorePluginArchiveFiles(archiveId);
+        return {ok: true, grow: archive.grow};
+    } catch {
+        return {ok: false, error: "reopen_failed"};
+    }
+}
+
+export async function reopenArchivedGrow(archiveId: string): Promise<ReopenArchivedGrowResult> {
+    if (!isValidArchiveId(archiveId)) {
+        return {ok: false, error: "not_found"};
+    }
+    return withGrowWriteLock(() => reopenArchivedGrowUnlocked(archiveId));
 }

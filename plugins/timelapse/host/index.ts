@@ -33,6 +33,40 @@ export function archiveMediaSources() {
     return {snapshotsDir: SNAPSHOT_DIR, timelapseDir: TIMELAPSE_DIR};
 }
 
+export async function archiveGrow() {
+    const [snapshots, videos] = await Promise.all([getSnapshotFiles(), getTimelapseFiles()]);
+    if (snapshots.length === 0 && videos.length === 0) {
+        return null;
+    }
+    return {
+        version: 1 as const,
+        pluginId: "growcast.timelapse",
+        pluginName: "GrowCast Timelapse",
+        title: "Camera",
+        files: [],
+        widgets: [
+            ...(videos[0]
+                ? [{
+                    id: "timelapse-video",
+                    kind: "video" as const,
+                    title: "Timelapse",
+                    order: 1,
+                    src: `timelapse/${videos[0]}`,
+                }]
+                : []),
+            ...(snapshots.length > 0
+                ? [{
+                    id: "timelapse-stills",
+                    kind: "gallery" as const,
+                    title: "Snapshots",
+                    order: 2,
+                    items: snapshots.map((name) => ({src: `snapshots/${name}`})),
+                }]
+                : []),
+        ],
+    };
+}
+
 export async function onBoot(): Promise<void> {
     await importLegacyTimelapseEnv();
 }

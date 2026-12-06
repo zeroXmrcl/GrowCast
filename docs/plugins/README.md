@@ -64,7 +64,7 @@ A site header link appears only when the plugin is **installed**, **enabled**, a
 
 Widget UI is built to `plugins/*/ui/dist` (`npm run build:plugin-ui`) and loaded through the host import map. The frontend SDK (`packages/plugin-sdk`, MIT) shares core React 19. The Python SDK (`packages/plugin-sdk-python`, MIT) posts ingest and heartbeats.
 
-See [MIGRATION.md](./MIGRATION.md) and [HOST-API.md](./HOST-API.md).
+See [MIGRATION.md](./MIGRATION.md) and [HOST-API.md](./HOST-API.md). Grow archive hooks (`archiveGrow`, widget schema, raw files) are documented in [HOST-API.md](./HOST-API.md#grow-archive-contract).
 
 ## Architecture
 
@@ -115,6 +115,27 @@ sequenceDiagram
     Note over Header: No extra public link
   end
 ```
+
+## Completing a grow
+
+```mermaid
+sequenceDiagram
+  actor Operator
+  participant Admin as Admin Archives
+  participant Host as GrowCast host
+  participant Plugin as Installed plugin host
+  participant Disk as data/archives/id
+
+  Operator->>Admin: Archive grow (plugin checkboxes)
+  Admin->>Host: completeCurrentGrow
+  Host->>Plugin: archiveGrow(ctx) for each selected plugin
+  Plugin->>Disk: raw files under plugins/id
+  Plugin-->>Host: PluginGrowArchive widgets
+  Host->>Disk: grow.json, media, ai-summary.json
+  Host->>Plugin: onGrowReset for selected plugins
+```
+
+Past Grows (`/grows`, `/grows/:id`) are public. Widgets render from the stored archive even if the plugin is later disabled.
 
 ## Host API endpoints
 

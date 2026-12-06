@@ -26,7 +26,7 @@ const GROW_BANDS = [
 ];
 
 const ARCHIVE_LIST_BANDS = [
-    {id: "complete", label: "Complete Grow"},
+    {id: "complete", label: "Archive grow"},
     {id: "past", label: "Past grows"},
 ];
 
@@ -34,7 +34,9 @@ const ARCHIVE_EDITOR_BANDS = [
     {id: "details", label: "Details"},
     {id: "snapshots", label: "Snapshots"},
     {id: "pictures", label: "Pictures"},
+    {id: "harvest", label: "Harvest photos"},
     {id: "timelapse", label: "Timelapse"},
+    {id: "reopen", label: "Reopen grow"},
     {id: "danger", label: "Danger Zone"},
 ];
 
