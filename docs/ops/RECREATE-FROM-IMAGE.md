@@ -2,13 +2,7 @@
 
 Use this when the running container was patched in place and you need the same fix from a built image. Run it from a checkout of the commit you intend to boot. These commands do not tag, publish, or change repository visibility.
 
-The image build sets `BUILD_STANDALONE=1`. `next.config.ts` traces the Next entry shims that plugin host bundles import at runtime:
-
-- `node_modules/next/headers.js`
-- `node_modules/next/navigation.js`
-- `node_modules/next/cache.js`
-
-The runner stage copies `.next/standalone`, so those files have to be inside that tree.
+The image build sets `BUILD_STANDALONE=1`. Standalone tracing keeps a trimmed `next` tree that is missing files plugin hosts `require()` at runtime (`next/navigation.js` → `./dist/client/components/navigation`, `next/server`, and others). The runner stage copies the complete `node_modules/next` from the builder, the same way it copies `sharp`.
 
 ## Build
 
@@ -27,18 +21,14 @@ docker build -t growcast:release-ready .
 
 If you use the second name, set `image: growcast:release-ready` on the `growcast` service for the recreate below, then put the compose image name back when you roll forward for real.
 
-## Verify the shim inside the image
+## Verify Next entries inside the image
 
 ```bash
 docker run --rm --entrypoint node growcast:release-ready -e '
-const fs = require("fs");
-for (const name of ["headers.js", "navigation.js", "cache.js"]) {
-  const file = "node_modules/next/" + name;
-  if (!fs.existsSync(file) || fs.statSync(file).size === 0) {
-    console.error("missing", file);
-    process.exit(1);
-  }
-  console.log("ok", file);
+const specs = ["next/navigation", "next/server", "next/headers", "next/cache"];
+for (const spec of specs) {
+  require(spec);
+  console.log("ok", spec);
 }
 '
 ```
