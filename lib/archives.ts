@@ -77,6 +77,8 @@ export type CompleteGrowInput = {
     expectedGrowId?: string;
     /** Installed plugins to archive. Omit to archive every candidate. */
     pluginIds?: string[];
+    /** Per-plugin dataset ids. Omit to archive each plugin's default-on datasets. */
+    pluginDatasets?: Record<string, string[]>;
     harvestPhotos?: HarvestPhotoUpload[];
 };
 
@@ -118,8 +120,17 @@ function archiveGrowFile(archiveId: string): string {
     return path.join(archivesDir(), archiveId, "grow.json");
 }
 
-async function defaultMediaSources(pluginIds?: string[]): Promise<ArchiveMediaSources> {
-    const plugin = await collectPluginMediaSources(pluginIds);
+function archiveSelection(input: Pick<CompleteGrowInput, "pluginIds" | "pluginDatasets">) {
+    return {
+        ...(input.pluginIds !== undefined ? {pluginIds: input.pluginIds} : {}),
+        ...(input.pluginDatasets !== undefined ? {pluginDatasets: input.pluginDatasets} : {}),
+    };
+}
+
+async function defaultMediaSources(
+    selection?: ReturnType<typeof archiveSelection>,
+): Promise<ArchiveMediaSources> {
+    const plugin = await collectPluginMediaSources(selection);
     return {
         snapshotsDir: plugin.snapshotsDir ?? "",
         timelapseDir: plugin.timelapseDir ?? "",
@@ -401,7 +412,7 @@ export async function completeCurrentGrow(
     sources?: ArchiveMediaSources,
     resetLiveGrow?: ResetLiveGrow,
 ): Promise<CompleteGrowResult> {
-    const resolved = sources ?? await defaultMediaSources(input.pluginIds);
+    const resolved = sources ?? await defaultMediaSources(archiveSelection(input));
     return withGrowWriteLock(() => completeCurrentGrowUnlocked(input, resolved, resetLiveGrow));
 }
 
@@ -443,7 +454,7 @@ async function retryLiveReset(
     grow: GrowRecord,
     sources: ArchiveMediaSources,
     resetLiveGrow?: ResetLiveGrow,
-    pluginIds?: string[],
+    selection?: ReturnType<typeof archiveSelection>,
 ): Promise<CompleteGrowResult> {
     const reset = resetLiveGrow ?? ((current: GrowRecord) => replaceCurrentGrow(buildNextGrow(current)));
     try {
@@ -452,7 +463,7 @@ async function retryLiveReset(
         return {ok: true, archive: already, warning: "reset_failed"};
     }
     try {
-        await runPluginGrowReset(pluginIds);
+        await runPluginGrowReset(selection);
     } catch {
         /* plugin reset is best-effort after archive */
     }
@@ -480,7 +491,7 @@ async function completeCurrentGrowUnlocked(
     }
     const already = await findArchiveForGrowId(grow.id);
     if (already) {
-        return retryLiveReset(already, grow, sources, resetLiveGrow, input.pluginIds);
+        return retryLiveReset(already, grow, sources, resetLiveGrow, archiveSelection(input));
     }
 
     const archiveId = await reserveArchiveId(grow.name);
@@ -525,7 +536,7 @@ async function completeCurrentGrowUnlocked(
             seededAt: grow.details.seededAt,
             harvestedAt: completion.harvestedAt,
             archivedAt: archive.archivedAt,
-        }, input.pluginIds);
+        }, archiveSelection(input));
         await stageAiSummaryArchive(stagingRoot, grow.id, archive.archivedAt, grow.details.seededAt);
         await atomicWriteFile(
             path.join(stagingRoot, "grow.json"),
@@ -539,7 +550,7 @@ async function completeCurrentGrowUnlocked(
             return {ok: true, archive, warning: "reset_failed"};
         }
         try {
-            await runPluginGrowReset(input.pluginIds);
+            await runPluginGrowReset(archiveSelection(input));
         } catch {
             /* plugin reset is best-effort after archive */
         }

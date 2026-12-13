@@ -38,18 +38,21 @@ Plugin pages are declared in `plugin.json` `pages`. `layout: "workspace"` asks t
 
 ## Grow archive contract
 
-Plugin data is archived **only when a grow is ended** (Admin → Archives → Archive grow). Core does not copy plugin series continuously. The operator can uncheck individual installed plugins in the archive dialog; unchecked plugins are left out of that grow.
+Plugin data is archived **only when a grow is ended** (Admin → Archives → Archive grow). Core does not copy plugin series continuously. Each plugin **declares datasets** (`archiveDatasets`); the Archive-grow dialog lists them grouped by plugin, with an **Archive everything** toggle (default: all default-on datasets selected). Unchecked datasets are left out of that grow.
 
 ### Host hooks
 
 Prefer `archiveGrow`. `onGrowArchived` is the legacy alias and is used only when `archiveGrow` is missing.
 
 ```ts
+archiveDatasets?(): PluginArchiveDataset[] | Promise<PluginArchiveDataset[]>
 archiveGrow?(ctx: PluginArchiveContext): Promise<PluginGrowArchive | null | void>
 onGrowArchived?(ctx: PluginArchiveContext): Promise<PluginGrowArchive | null | void>
-onGrowReset?(): Promise<void>
-archiveMediaSources?(): PluginMediaSources
+onGrowReset?(ctx?: {datasets: string[]}): Promise<void>
+archiveMediaSources?(ctx?: {datasets: string[]}): PluginMediaSources
 ```
+
+A dataset is `{id, label, description, defaultOn?}`. Ids are `[a-z][a-z0-9._-]{0,63}`. Plugins that omit `archiveDatasets` get one dataset named `default`.
 
 `PluginArchiveContext`:
 
@@ -61,8 +64,9 @@ archiveMediaSources?(): PluginMediaSources
 | `seededAt` | Grow start date (`YYYY-MM-DD`) |
 | `harvestedAt` | Harvest date (`YYYY-MM-DD`) |
 | `archivedAt` | ISO timestamp of the archive action |
+| `datasets` | Dataset ids the operator selected for this plugin |
 
-Core calls every **installed** plugin that implements a hook (enabled, disabled, or hash-paused). Only plugins selected in the dialog are invoked. Return `null` when this grow has nothing to keep.
+Core calls every **installed** plugin that implements a hook (enabled, disabled, or hash-paused). Only plugins with at least one selected dataset are invoked. Return `null` when this grow has nothing to keep.
 
 ### What to store
 
@@ -80,12 +84,16 @@ Widgets are JSON. Core renders them on `/grows/:archiveId` from `grow.json` even
 | `kind` | Fields | Use |
 |--------|--------|-----|
 | `stats` | `stats: [{label, value, hint?}]` | Totals and key facts |
-| `series` | `series: [{key, label, color?, unit?, points}]`, optional `stacked`, `unit` | History charts. Keep this payload small; raw points belong in files |
+| `table` | `columns: [{key, label}]`, `rows: [{cells}]` | Per-device kWh / runtime tables |
+| `series` | `series: [{key, label, color?, unit?, points}]`, optional `stacked`, `unit` | Small history charts. Keep this payload small; raw points belong in files |
+| `history` | `file`, `format`, optional `ranges`, `series`, `path`, `stacked`, `unit` | Range-selectable charts loaded from an archived JSON file (`day` / `week` / `grow`). Formats: `climate-days` (native 5-min points), `energy-series`, `duty-grid`, `water-bars`, `solar-split` |
 | `gallery` | `items: [{src, alt?}]` | Image grids. `src` is archive-relative (`snapshots/1000.webp`, `harvest/…`) |
 | `video` | `src` | One video (`timelapse/latest_timelapse.mp4`) |
 | `note` | `text` | Plain notes |
 | `markdown` | `markdown` | Markdown notes |
 | `ai-days` | `days: [{date, score, rating, headline, summary, recommendations}]` | Daily assessments (core also writes `ai-summary.json`) |
+
+Past Grows fetches `history` files from `GET /api/archives/:id/plugin-files/:pluginId/*file` (JSON listed in `files` only). The archived page must be able to show the same public climate, energy, water, solar and camera data a visitor sees on the live grow, using these widgets even if the plugin is later disabled.
 
 Omit a widget when its data is empty. Core skips empty widgets.
 
@@ -113,6 +121,6 @@ Core stores the array as `pluginArchives` on `grow.json`. Existing archives with
 
 ### Reset after archive
 
-`onGrowReset` runs only for plugins that were included in this archive. Use it for grow-scoped live data (for example climate day files). Do not delete house-level series that other grows still need.
+`onGrowReset` runs only for plugins that were included in this archive, and receives the selected `datasets`. Reset only the grow-scoped stores those datasets cover. Do not delete house-level series that other grows still need.
 
-First-party implementations in this repository: Solar (`plugins/solar/host/archive.ts`), Timelapse (`archiveGrow` next to `archiveMediaSources`). GGS lives in its own repository; the in-repo test fixture at `tests/fixtures/ggs-host` is the reference for climate and tent energy day files.
+First-party implementations in this repository: Solar (`plugins/solar/host/archive.ts`), Timelapse (`archiveGrow` next to `archiveMediaSources`). GGS lives in its own repository and implements climate / energy / water datasets there; the in-repo test fixture at `tests/fixtures/ggs-host` is the host-side reference.

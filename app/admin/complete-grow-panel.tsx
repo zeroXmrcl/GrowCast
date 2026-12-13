@@ -15,6 +15,7 @@ import type {AdminActionResult} from "@/lib/admin/action-result";
 import {adminNoticeRefreshes} from "@/lib/admin/action-result";
 import {publishAdminNotice} from "@/lib/admin/publish-notice";
 import {todayDateOnly} from "@/lib/date-only";
+import {encodeArchiveDatasetKey} from "@/lib/plugins/archive-datasets";
 import type {ArchiveCandidatePlugin} from "@/lib/plugins/hooks";
 
 type CompleteGrowPanelProps = {
@@ -23,19 +24,41 @@ type CompleteGrowPanelProps = {
     completeAction: (formData: FormData) => Promise<AdminActionResult>;
 };
 
+function datasetKeys(plugins: ArchiveCandidatePlugin[]): string[] {
+    return plugins.flatMap((plugin) =>
+        plugin.datasets.map((dataset) => encodeArchiveDatasetKey(plugin.pluginId, dataset.id)),
+    );
+}
+
+function defaultIncluded(plugins: ArchiveCandidatePlugin[]): Record<string, boolean> {
+    return Object.fromEntries(
+        plugins.flatMap((plugin) =>
+            plugin.datasets.map((dataset) => [
+                encodeArchiveDatasetKey(plugin.pluginId, dataset.id),
+                dataset.defaultOn !== false,
+            ]),
+        ),
+    );
+}
+
 export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGrowPanelProps) {
     const router = useRouter();
     const [dialogOpen, setDialogOpen] = useState(false);
     const [pending, setPending] = useState(false);
     const [formElement, setFormElement] = useState<HTMLFormElement | null>(null);
-    const [included, setIncluded] = useState<Record<string, boolean>>(() =>
-        Object.fromEntries(plugins.map((plugin) => [plugin.pluginId, true])),
-    );
+    const [included, setIncluded] = useState<Record<string, boolean>>(() => defaultIncluded(plugins));
+    const keys = datasetKeys(plugins);
+    const selectedCount = keys.filter((key) => included[key] !== false).length;
+    const archiveEverything = keys.length === 0 || (keys.length > 0 && selectedCount === keys.length);
 
     function openDialog(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setFormElement(event.currentTarget);
         setDialogOpen(true);
+    }
+
+    function setAll(checked: boolean) {
+        setIncluded(Object.fromEntries(keys.map((key) => [key, checked])));
     }
 
     async function confirmArchive() {
@@ -46,9 +69,17 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
         data.set("confirmArchive", "on");
         data.set("archivePluginsSubmitted", "1");
         data.delete("archivePlugin");
+        data.delete("archiveDataset");
         for (const plugin of plugins) {
-            if (included[plugin.pluginId] !== false) {
-                data.append("archivePlugin", plugin.pluginId);
+            const selected = plugin.datasets.filter(
+                (dataset) => included[encodeArchiveDatasetKey(plugin.pluginId, dataset.id)] !== false,
+            );
+            if (selected.length === 0) {
+                continue;
+            }
+            data.append("archivePlugin", plugin.pluginId);
+            for (const dataset of selected) {
+                data.append("archiveDataset", encodeArchiveDatasetKey(plugin.pluginId, dataset.id));
             }
         }
         setPending(true);
@@ -143,31 +174,49 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
                     <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto border border-(--admin-border) bg-(--admin-surface) p-5">
                         <h3 className="text-base font-semibold text-(--admin-text)">Archive this grow?</h3>
                         <p className="mt-2 text-sm text-(--admin-muted)">
-                            Plugin data is copied into this grow&apos;s archive now. Uncheck a plugin
-                            to leave its live data out of this archive.
+                            Each plugin decides which datasets to copy into this grow&apos;s archive.
+                            Uncheck a dataset to leave that live data out. Grow details, harvest
+                            fields, pictures and AI assessments are always archived.
                         </p>
-                        <div className="mt-4 space-y-2">
+                        <div className="mt-4 space-y-4">
                             {plugins.length === 0 ? (
                                 <p className="text-sm text-(--admin-muted)">
-                                    No installed plugins expose archive data. Grow details, harvest
-                                    fields, pictures and AI assessments are still archived.
+                                    No installed plugins expose archive data.
                                 </p>
                             ) : (
-                                plugins.map((plugin) => (
+                                <>
                                     <AdminCheckboxRow
-                                        key={plugin.pluginId}
-                                        checked={included[plugin.pluginId] !== false}
-                                        onChange={(event) => {
-                                            const checked = event.currentTarget.checked;
-                                            setIncluded((current) => ({
-                                                ...current,
-                                                [plugin.pluginId]: checked,
-                                            }));
-                                        }}
-                                        label={plugin.pluginName}
-                                        description={plugin.description || undefined}
+                                        checked={archiveEverything}
+                                        onChange={(event) => setAll(event.currentTarget.checked)}
+                                        label="Archive everything"
+                                        description="Select every plugin dataset below."
                                     />
-                                ))
+                                    {plugins.map((plugin) => (
+                                        <div key={plugin.pluginId} className="space-y-2">
+                                            <p className="text-xs font-semibold uppercase tracking-wide text-(--admin-muted)">
+                                                {plugin.pluginName}
+                                            </p>
+                                            {plugin.datasets.map((dataset) => {
+                                                const key = encodeArchiveDatasetKey(plugin.pluginId, dataset.id);
+                                                return (
+                                                    <AdminCheckboxRow
+                                                        key={key}
+                                                        checked={included[key] !== false}
+                                                        onChange={(event) => {
+                                                            const checked = event.currentTarget.checked;
+                                                            setIncluded((current) => ({
+                                                                ...current,
+                                                                [key]: checked,
+                                                            }));
+                                                        }}
+                                                        label={dataset.label}
+                                                        description={dataset.description || undefined}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
+                                    ))}
+                                </>
                             )}
                         </div>
                         <div className="mt-5 flex flex-wrap justify-end gap-2">

@@ -63,9 +63,11 @@ export function PastGrowCards({cards}: {cards: PastGrowCard[]}) {
                                     </div>
                                 ) : null}
                                 {dry ? (
-                                    <div className="flex justify-between gap-3">
+                                    <div className="flex justify-between gap-3 pt-1">
                                         <dt className="text-zinc-500 dark:text-zinc-400">Dry weight</dt>
-                                        <dd className="text-right text-zinc-900 dark:text-zinc-100">{dry}</dd>
+                                        <dd className="text-right text-xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+                                            {dry}
+                                        </dd>
                                     </div>
                                 ) : null}
                                 <div className="flex justify-between gap-3">

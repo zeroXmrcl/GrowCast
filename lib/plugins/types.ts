@@ -235,6 +235,14 @@ export type PluginSeriesPoint = {
     value: number | null;
 };
 
+export type PluginArchiveDataset = {
+    id: string;
+    label: string;
+    description: string;
+    /** When omitted, the dataset is selected by default in the archive dialog. */
+    defaultOn?: boolean;
+};
+
 export type PluginArchiveContext = {
     archiveId: string;
     destDir: string;
@@ -242,6 +250,8 @@ export type PluginArchiveContext = {
     seededAt: string;
     harvestedAt: string;
     archivedAt: string;
+    /** Dataset ids the operator selected for this plugin. Empty means skip. */
+    datasets: string[];
 };
 
 export const PLUGIN_GROW_ARCHIVE_VERSION = 1;
@@ -279,6 +289,31 @@ export type ArchiveAiDay = {
     recommendations: string[];
 };
 
+export type ArchiveHistoryFormat =
+    | "climate-days"
+    | "energy-series"
+    | "solar-split"
+    | "duty-grid"
+    | "water-bars";
+
+export type ArchiveHistoryRange = "day" | "week" | "grow";
+
+export type ArchiveHistorySeries = {
+    key: string;
+    label: string;
+    color?: string;
+    unit?: string;
+};
+
+export type ArchiveTableColumn = {
+    key: string;
+    label: string;
+};
+
+export type ArchiveTableRow = {
+    cells: Record<string, string>;
+};
+
 export type ArchiveWidget =
     | {id: string; kind: "stats"; title: string; order?: number; stats: ArchiveStat[]}
     | {id: string; kind: "note"; title: string; order?: number; text: string}
@@ -294,7 +329,28 @@ export type ArchiveWidget =
       }
     | {id: string; kind: "gallery"; title: string; order?: number; items: ArchiveGalleryItem[]}
     | {id: string; kind: "video"; title: string; order?: number; src: string}
-    | {id: string; kind: "ai-days"; title: string; order?: number; days: ArchiveAiDay[]};
+    | {id: string; kind: "ai-days"; title: string; order?: number; days: ArchiveAiDay[]}
+    | {
+          id: string;
+          kind: "history";
+          title: string;
+          order?: number;
+          file: string;
+          format: ArchiveHistoryFormat;
+          ranges?: ArchiveHistoryRange[];
+          series?: ArchiveHistorySeries[];
+          stacked?: boolean;
+          unit?: string;
+          path?: string;
+      }
+    | {
+          id: string;
+          kind: "table";
+          title: string;
+          order?: number;
+          columns: ArchiveTableColumn[];
+          rows: ArchiveTableRow[];
+      };
 
 /**
  * Snapshot a plugin returns when a grow is archived. Core stores this with the
@@ -307,6 +363,7 @@ export type PluginGrowArchive = {
     title: string;
     files: string[];
     widgets: ArchiveWidget[];
+    datasets?: string[];
 };
 
 export type PluginClimatePoint = {
@@ -395,6 +452,7 @@ export type PluginHostModule = {
      * under `ctx.destDir` (typically `plugins/<id>/…`) and return widgets plus
      * the relative file list. Return null when this plugin has nothing for the grow.
      */
+    archiveDatasets?: () => PluginArchiveDataset[] | Promise<PluginArchiveDataset[]>;
     archiveGrow?: (
         ctx: PluginArchiveContext,
     ) => Promise<PluginGrowArchive | null | void>;
@@ -405,8 +463,10 @@ export type PluginHostModule = {
     onGrowArchived?: (
         ctx: PluginArchiveContext,
     ) => Promise<PluginGrowArchive | null | void>;
-    onGrowReset?: () => Promise<void>;
-    archiveMediaSources?: () => PluginMediaSources | Promise<PluginMediaSources>;
+    onGrowReset?: (ctx?: Pick<PluginArchiveContext, "datasets">) => Promise<void>;
+    archiveMediaSources?: (
+        ctx?: Pick<PluginArchiveContext, "datasets">,
+    ) => PluginMediaSources | Promise<PluginMediaSources>;
     climatePointsForWindow?: (startMs: number, endMs: number) => Promise<PluginClimatePoint[]>;
     liveReadings?: () => Promise<PluginLiveReadings | null>;
     newestSnapshotStill?: () => Promise<{mime: "image/jpeg"; dataUrl: string} | null>;

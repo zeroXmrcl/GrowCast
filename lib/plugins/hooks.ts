@@ -3,8 +3,14 @@ import {loadHostModule} from "@/lib/plugins/first-party";
 import {normalizePluginGrowArchive} from "@/lib/plugins/archive-contract";
 import {pluginLogger} from "@/lib/plugins/log";
 import {getRegistryRecord, listRegistryRecords, pluginMayExecute} from "@/lib/plugins/registry";
+import {
+    defaultArchiveDataset,
+    normalizeArchiveDatasets,
+    selectedDatasetIds,
+} from "@/lib/plugins/archive-datasets";
 import type {
     PluginArchiveContext,
+    PluginArchiveDataset,
     PluginClimatePoint,
     PluginGrowArchive,
     PluginHostModule,
@@ -25,6 +31,12 @@ export type ArchiveCandidatePlugin = {
     pluginId: string;
     pluginName: string;
     description: string;
+    datasets: PluginArchiveDataset[];
+};
+
+export type ArchivePluginSelection = {
+    pluginIds?: string[];
+    pluginDatasets?: Record<string, string[]>;
 };
 
 function pluginIsInstalled(record: {installedAt: string | null; status: string} | null | undefined): boolean {
@@ -33,6 +45,41 @@ function pluginIsInstalled(record: {installedAt: string | null; status: string} 
 
 function matchesPluginFilter(pluginId: string, pluginIds: string[] | undefined): boolean {
     return pluginIds === undefined || pluginIds.includes(pluginId);
+}
+
+function selectionPluginIds(selection?: ArchivePluginSelection | string[]): string[] | undefined {
+    if (selection === undefined) {
+        return undefined;
+    }
+    if (Array.isArray(selection)) {
+        return selection;
+    }
+    return selection.pluginIds;
+}
+
+function requestedDatasets(
+    pluginId: string,
+    selection?: ArchivePluginSelection | string[],
+): string[] | undefined {
+    if (selection === undefined || Array.isArray(selection)) {
+        return undefined;
+    }
+    return selection.pluginDatasets?.[pluginId];
+}
+
+async function datasetsForHost(
+    item: ActiveHost,
+    description: string,
+): Promise<PluginArchiveDataset[]> {
+    const fallback = defaultArchiveDataset(item.pluginName, description);
+    if (!item.host.archiveDatasets) {
+        return [fallback];
+    }
+    try {
+        return normalizeArchiveDatasets(await item.host.archiveDatasets(), fallback);
+    } catch {
+        return [fallback];
+    }
 }
 
 async function loadHosts(
@@ -79,10 +126,12 @@ export async function listArchiveCandidatePlugins(): Promise<ArchiveCandidatePlu
             continue;
         }
         const discovered = plugins.find((plugin) => plugin.manifest.id === item.pluginId);
+        const description = discovered?.manifest.description?.trim() ?? "";
         out.push({
             pluginId: item.pluginId,
             pluginName: item.pluginName,
-            description: discovered?.manifest.description?.trim() ?? "",
+            description,
+            datasets: await datasetsForHost(item, description),
         });
     }
     return out.sort((a, b) => a.pluginName.localeCompare(b.pluginName));
@@ -99,11 +148,12 @@ export async function bootActivePluginHosts(): Promise<void> {
 }
 
 export async function runPluginGrowArchived(
-    ctx: PluginArchiveContext,
-    pluginIds?: string[],
+    ctx: Omit<PluginArchiveContext, "datasets">,
+    selection?: ArchivePluginSelection | string[],
 ): Promise<PluginGrowArchive[]> {
     const hosts = await listInstalledHosts();
     const archives: PluginGrowArchive[] = [];
+    const pluginIds = selectionPluginIds(selection);
     for (const item of hosts) {
         if (!matchesPluginFilter(item.pluginId, pluginIds)) {
             continue;
@@ -112,7 +162,14 @@ export async function runPluginGrowArchived(
         if (!hook) {
             continue;
         }
-        const result = await hook(ctx);
+        const datasets = selectedDatasetIds(
+            await datasetsForHost(item, ""),
+            requestedDatasets(item.pluginId, selection),
+        );
+        if (datasets.length === 0) {
+            continue;
+        }
+        const result = await hook({...ctx, datasets});
         const normalized = normalizePluginGrowArchive(result, item.pluginId, item.pluginName);
         if (normalized) {
             archives.push(normalized);
@@ -121,8 +178,11 @@ export async function runPluginGrowArchived(
     return archives;
 }
 
-export async function runPluginGrowReset(pluginIds?: string[]): Promise<void> {
+export async function runPluginGrowReset(
+    selection?: ArchivePluginSelection | string[],
+): Promise<void> {
     const hosts = await listInstalledHosts();
+    const pluginIds = selectionPluginIds(selection);
     for (const item of hosts) {
         if (!matchesPluginFilter(item.pluginId, pluginIds)) {
             continue;
@@ -130,8 +190,15 @@ export async function runPluginGrowReset(pluginIds?: string[]): Promise<void> {
         if (!item.host.onGrowReset) {
             continue;
         }
+        const datasets = selectedDatasetIds(
+            await datasetsForHost(item, ""),
+            requestedDatasets(item.pluginId, selection),
+        );
+        if (datasets.length === 0) {
+            continue;
+        }
         try {
-            await item.host.onGrowReset();
+            await item.host.onGrowReset({datasets});
         } catch (error) {
             pluginLogger().warn({
                 event: "plugin.grow_reset_failed",
@@ -142,8 +209,11 @@ export async function runPluginGrowReset(pluginIds?: string[]): Promise<void> {
     }
 }
 
-export async function collectPluginMediaSources(pluginIds?: string[]): Promise<PluginMediaSources> {
+export async function collectPluginMediaSources(
+    selection?: ArchivePluginSelection | string[],
+): Promise<PluginMediaSources> {
     const hosts = await listInstalledHosts();
+    const pluginIds = selectionPluginIds(selection);
     const next: PluginMediaSources = {};
     for (const item of hosts) {
         if (!matchesPluginFilter(item.pluginId, pluginIds)) {
@@ -152,7 +222,14 @@ export async function collectPluginMediaSources(pluginIds?: string[]): Promise<P
         if (!item.host.archiveMediaSources) {
             continue;
         }
-        const sources = await item.host.archiveMediaSources();
+        const datasets = selectedDatasetIds(
+            await datasetsForHost(item, ""),
+            requestedDatasets(item.pluginId, selection),
+        );
+        if (datasets.length === 0) {
+            continue;
+        }
+        const sources = await item.host.archiveMediaSources({datasets});
         if (sources.snapshotsDir && !next.snapshotsDir) {
             next.snapshotsDir = sources.snapshotsDir;
         }

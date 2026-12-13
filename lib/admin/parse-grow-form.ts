@@ -1,5 +1,6 @@
 import type {ArchiveEditInput, CompleteGrowInput} from "@/lib/archives";
 import type {GrowUpdateInput} from "@/lib/db";
+import {parseArchiveDatasetKey} from "@/lib/plugins/archive-datasets";
 import {isPluginId} from "@/lib/plugins/ids";
 import {parseOverlayLayout} from "@/lib/overlay-layout";
 import {parseOverlayStream} from "@/lib/overlay-stream";
@@ -131,6 +132,20 @@ export function parseCompleteGrowForm(formData: FormData): CompleteGrowInput {
         .getAll("archivePlugin")
         .map((value) => String(value).trim())
         .filter((value) => isPluginId(value));
+    const pluginDatasets: Record<string, string[]> = {};
+    for (const value of formData.getAll("archiveDataset")) {
+        const parsed = parseArchiveDatasetKey(String(value));
+        if (!parsed) {
+            continue;
+        }
+        const current = pluginDatasets[parsed.pluginId] ?? [];
+        if (!current.includes(parsed.datasetId)) {
+            current.push(parsed.datasetId);
+        }
+        pluginDatasets[parsed.pluginId] = current;
+    }
+    const datasetPluginIds = Object.keys(pluginDatasets);
+    const selectedPluginIds = [...new Set([...pluginIds, ...datasetPluginIds])];
     return {
         harvestedAt: fieldString(formData, "harvestedAt"),
         yieldGrams: dryWeightGrams,
@@ -140,7 +155,12 @@ export function parseCompleteGrowForm(formData: FormData): CompleteGrowInput {
         rating: parseRating(formData.get("rating")),
         finalNotes: fieldString(formData, "finalNotes"),
         ...(expectedGrowId.length > 0 ? {expectedGrowId} : {}),
-        ...(submitted ? {pluginIds} : {}),
+        ...(submitted
+            ? {
+                pluginIds: selectedPluginIds,
+                ...(datasetPluginIds.length > 0 ? {pluginDatasets} : {}),
+            }
+            : {}),
     };
 }
 

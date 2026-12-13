@@ -5,7 +5,12 @@ import {writePluginArchiveFile} from "@/lib/plugins/archive-contract";
 import {readPluginConfig} from "@/lib/plugins/config";
 import {pluginStateFile} from "@/lib/plugins/paths";
 import {listSeriesDayFiles, readPluginSeries} from "@/lib/plugins/store";
-import type {PluginArchiveContext, PluginGrowArchive} from "@/lib/plugins/types";
+import type {
+    ArchiveHistoryRange,
+    PluginArchiveContext,
+    PluginArchiveDataset,
+    PluginGrowArchive,
+} from "@/lib/plugins/types";
 import {daysInMsRange, tentSavings, zonedMidnightMs} from "./ranges";
 import {buildSolarView, growCycleFromCurrent} from "./view";
 
@@ -22,6 +27,27 @@ const SERIES_KEYS = [
     "tent.from_battery",
     "tent.from_grid",
 ];
+
+export function archiveDatasets(): PluginArchiveDataset[] {
+    return [
+        {
+            id: "totals",
+            label: "Solar totals",
+            description: "Tent, PV and grid energy totals and savings for the grow.",
+            defaultOn: true,
+        },
+        {
+            id: "series",
+            label: "Power history",
+            description: "Hourly and daily tent power split (PV, battery, grid) with day, week and whole-grow ranges.",
+            defaultOn: true,
+        },
+    ];
+}
+
+function wants(ctx: PluginArchiveContext, id: string): boolean {
+    return ctx.datasets.includes(id);
+}
 
 function formatKwh(value: number | null): string | null {
     if (value === null || !Number.isFinite(value)) {
@@ -46,6 +72,11 @@ function growDays(ctx: PluginArchiveContext, timezone: string): string[] {
 }
 
 export async function archiveGrow(ctx: PluginArchiveContext): Promise<PluginGrowArchive | null> {
+    const keepTotals = wants(ctx, "totals");
+    const keepSeries = wants(ctx, "series");
+    if (!keepTotals && !keepSeries) {
+        return null;
+    }
     const config = await readPluginConfig(PLUGIN_ID);
     const timezone = String(config.timezone || "Europe/Berlin");
     const days = growDays(ctx, timezone);
@@ -85,21 +116,37 @@ export async function archiveGrow(ctx: PluginArchiveContext): Promise<PluginGrow
         ? {}
         : await readPluginSeries(PLUGIN_ID, SERIES_KEYS, days);
     const nowMs = Date.parse(ctx.archivedAt);
-    const view = buildSolarView({
-        range: "grow",
-        nowMs: Number.isFinite(nowMs) ? nowMs : Date.now(),
+    const resolvedNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const grow = {
+        ...growCycleFromCurrent(ctx.seededAt, isUsableSeededAt(ctx.seededAt)),
+        endedAt: isDateOnly(ctx.harvestedAt) ? ctx.harvestedAt : ctx.archivedAt.slice(0, 10),
+    };
+    const viewInput = {
+        nowMs: resolvedNow,
         timezone,
-        grow: {
-            ...growCycleFromCurrent(ctx.seededAt, isUsableSeededAt(ctx.seededAt)),
-            endedAt: isDateOnly(ctx.harvestedAt) ? ctx.harvestedAt : ctx.archivedAt.slice(0, 10),
-        },
+        grow,
         config,
         liveMetrics: {},
         liveState: null,
         observedAt: ctx.archivedAt,
         stale: false,
         series,
-    });
+    };
+    const view = buildSolarView({...viewInput, range: "grow"});
+    const dayView = buildSolarView({...viewInput, range: "24h"});
+    const weekView = buildSolarView({...viewInput, range: "7d"});
+    const viewsPath = await writePluginArchiveFile(
+        ctx.destDir,
+        PLUGIN_ID,
+        "views.json",
+        JSON.stringify({
+            day: {buckets: dayView.buckets},
+            week: {buckets: weekView.buckets},
+            grow: {buckets: view.buckets},
+        }),
+    );
+    files.push(viewsPath);
+
     const savings = tentSavings({
         tentFromSolarKwh: view.totals.tentFromSolarKwh,
         tentFromGridKwh: view.totals.tentFromGridKwh,
@@ -119,39 +166,32 @@ export async function archiveGrow(ctx: PluginArchiveContext): Promise<PluginGrow
         {label: "Series days", value: String(files.filter((name) => name.includes("/series/")).length)},
     ].filter((item): item is {label: string; value: string} => item !== null);
 
-    const tentSeries = view.buckets.map((bucket) => ({
-        t: bucket.t,
-        value: bucket.tentFromPvW,
-    }));
-    const gridSeries = view.buckets.map((bucket) => ({
-        t: bucket.t,
-        value: bucket.tentFromGridW,
-    }));
-    const battSeries = view.buckets.map((bucket) => ({
-        t: bucket.t,
-        value: bucket.tentFromBatteryW,
-    }));
-
     return {
         version: 1,
         pluginId: PLUGIN_ID,
         pluginName: "GrowCast Solar",
         title: "Solar",
         files,
+        datasets: ctx.datasets,
         widgets: [
-            {id: "solar-totals", kind: "stats", title: "Solar totals", order: 1, stats},
-            ...(view.buckets.length > 0
+            ...(keepTotals
+                ? [{id: "solar-totals", kind: "stats" as const, title: "Solar totals", order: 1, stats}]
+                : []),
+            ...(keepSeries
                 ? [{
                     id: "solar-history",
-                    kind: "series" as const,
+                    kind: "history" as const,
                     title: "Tent power split",
                     order: 2,
+                    file: viewsPath,
+                    format: "solar-split" as const,
+                    ranges: ["day", "week", "grow"] as ArchiveHistoryRange[],
                     stacked: true,
                     unit: "W",
                     series: [
-                        {key: "tent-pv", label: "Tent from PV", color: "#16a34a", points: tentSeries},
-                        {key: "tent-batt", label: "Tent from battery", color: "#0c7700", points: battSeries},
-                        {key: "tent-grid", label: "Tent from grid", color: "#0369a1", points: gridSeries},
+                        {key: "tentFromPvW", label: "Tent from PV", color: "#16a34a"},
+                        {key: "tentFromBatteryW", label: "Tent from battery", color: "#0c7700"},
+                        {key: "tentFromGridW", label: "Tent from grid", color: "#0369a1"},
                     ],
                 }]
                 : []),

@@ -53,6 +53,7 @@ export default async function ArchivedGrowPage({
                 <ArchiveBoard key={section.pluginId}>
                     <ArchivePluginSection
                         archiveId={archive.archiveId}
+                        pluginId={section.pluginId}
                         title={section.title}
                         pluginName={section.pluginName}
                         widgets={section.widgets}

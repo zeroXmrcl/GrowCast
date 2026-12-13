@@ -114,6 +114,9 @@ describe("plugin archive contract", () => {
         form.set("archivePluginsSubmitted", "1");
         form.append("archivePlugin", "growcast.solar");
         form.append("archivePlugin", "../nope");
+        form.append("archiveDataset", "growcast.solar::series");
+        form.append("archiveDataset", "growcast.ggs::climate");
+        form.append("archiveDataset", "not-a-plugin::climate");
         assert.deepEqual(parseCompleteGrowForm(form), {
             harvestedAt: "2026-04-20",
             yieldGrams: 120,
@@ -122,8 +125,36 @@ describe("plugin archive contract", () => {
             dryingDays: 10,
             rating: 5,
             finalNotes: "dense",
-            pluginIds: ["growcast.solar"],
+            pluginIds: ["growcast.solar", "growcast.ggs"],
+            pluginDatasets: {
+                "growcast.solar": ["series"],
+                "growcast.ggs": ["climate"],
+            },
         });
+    });
+
+    it("keeps history widgets that point at listed files", () => {
+        const normalized = normalizePluginGrowArchive({
+            title: "Climate",
+            files: ["plugins/community.example/climate.json"],
+            datasets: ["climate", "nope!"],
+            widgets: [{
+                id: "hist",
+                kind: "history",
+                title: "Climate history",
+                file: "plugins/community.example/climate.json",
+                format: "climate-days",
+                ranges: ["day", "grow"],
+                series: [{key: "tempC", label: "Temperature"}],
+            }],
+        }, "community.example", "Example");
+        assert.ok(normalized);
+        assert.deepEqual(normalized.datasets, ["climate"]);
+        assert.equal(normalized.widgets[0]?.kind, "history");
+        if (normalized.widgets[0]?.kind === "history") {
+            assert.equal(normalized.widgets[0].format, "climate-days");
+            assert.deepEqual(normalized.widgets[0].ranges, ["day", "grow"]);
+        }
     });
 
     it("stores harvest weights and plugin archives when a plugin is selected", async () => {
@@ -176,6 +207,74 @@ describe("plugin archive contract", () => {
             ) as {ok: boolean; growId: string};
             assert.equal(raw.ok, true);
             assert.equal(raw.growId, live.id);
+        });
+    });
+
+    it("archives only the datasets the operator selected", async () => {
+        await withPluginHarness(async ({dataDir, writePlugin}) => {
+            await writePlugin("example", {
+                ...SAMPLE_MANIFEST,
+                hostModule: "host/index.ts",
+            }, {
+                "host/index.ts": `
+export function archiveDatasets() {
+  return [
+    {id: "one", label: "One", description: "First set", defaultOn: true},
+    {id: "two", label: "Two", description: "Second set", defaultOn: true},
+  ];
+}
+export async function archiveGrow(ctx) {
+  const {mkdir, writeFile} = await import("node:fs/promises");
+  const {join} = await import("node:path");
+  const dir = join(ctx.destDir, "plugins", "community.example");
+  await mkdir(dir, {recursive: true});
+  await writeFile(join(dir, "raw.json"), JSON.stringify({datasets: ctx.datasets}));
+  return {
+    version: 1,
+    pluginId: "community.example",
+    pluginName: "Example",
+    title: "Example",
+    files: ["plugins/community.example/raw.json"],
+    datasets: ctx.datasets,
+    widgets: ctx.datasets.includes("one")
+      ? [{id: "stat", kind: "stats", title: "One", stats: [{label: "Kept", value: "one"}]}]
+      : [],
+  };
+}
+`,
+            });
+            _resetDiscoveryCacheForTests();
+            await enablePlugin("community.example");
+            const sources: ArchiveMediaSources = {
+                snapshotsDir: path.join(dataDir, "snapshots"),
+                timelapseDir: path.join(dataDir, "timelapse"),
+                picturesDir: path.join(dataDir, "pictures"),
+            };
+            await mkdir(sources.snapshotsDir, {recursive: true});
+            await mkdir(sources.timelapseDir, {recursive: true});
+            await mkdir(sources.picturesDir, {recursive: true});
+            _resetGrowWriteLockForTests();
+            const live = await getCurrentGrow();
+            const result = await completeCurrentGrow({
+                harvestedAt: "2026-04-20",
+                yieldGrams: null,
+                finalNotes: "",
+                expectedGrowId: live.id,
+                pluginIds: ["community.example"],
+                pluginDatasets: {"community.example": ["one"]},
+            }, sources);
+            assert.equal(result.ok, true);
+            if (!result.ok) {
+                return;
+            }
+            assert.deepEqual(result.archive.pluginArchives[0]?.datasets, ["one"]);
+            const raw = JSON.parse(
+                await readFile(
+                    path.join(dataDir, "archives", result.archive.archiveId, "plugins", "community.example", "raw.json"),
+                    "utf8",
+                ),
+            ) as {datasets: string[]};
+            assert.deepEqual(raw.datasets, ["one"]);
         });
     });
 

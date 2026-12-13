@@ -11,7 +11,7 @@ import {allocateSolarInstant, type AllocationMode, type BatteryDischargeOrigin} 
 import {daysInMsRange, parseSolarRange, rangeWindowMs} from "./ranges";
 import {buildSolarView, growCycleFromCurrent} from "./view";
 
-export {archiveGrow} from "./archive";
+export {archiveDatasets, archiveGrow} from "./archive";
 
 const PLUGIN_ID = "growcast.solar";
 

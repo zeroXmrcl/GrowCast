@@ -29,12 +29,40 @@ export async function meshSettings(): Promise<Record<string, unknown>> {
     return getTimelapseSettingsRecord() as unknown as Record<string, unknown>;
 }
 
-export function archiveMediaSources() {
-    return {snapshotsDir: SNAPSHOT_DIR, timelapseDir: TIMELAPSE_DIR};
+export function archiveDatasets() {
+    return [
+        {
+            id: "snapshots",
+            label: "Snapshots",
+            description: "Still frames from the tent camera.",
+            defaultOn: true,
+        },
+        {
+            id: "timelapse",
+            label: "Timelapse",
+            description: "Finished grow timelapse video.",
+            defaultOn: true,
+        },
+    ];
 }
 
-export async function archiveGrow() {
-    const [snapshots, videos] = await Promise.all([getSnapshotFiles(), getTimelapseFiles()]);
+export function archiveMediaSources(ctx?: {datasets?: string[]}) {
+    const datasets = ctx?.datasets;
+    const all = !datasets || datasets.length === 0;
+    return {
+        ...(all || datasets.includes("snapshots") ? {snapshotsDir: SNAPSHOT_DIR} : {}),
+        ...(all || datasets.includes("timelapse") ? {timelapseDir: TIMELAPSE_DIR} : {}),
+    };
+}
+
+export async function archiveGrow(ctx?: {datasets?: string[]}) {
+    const datasets = ctx?.datasets;
+    const keepStills = !datasets || datasets.includes("snapshots");
+    const keepVideo = !datasets || datasets.includes("timelapse");
+    const [snapshots, videos] = await Promise.all([
+        keepStills ? getSnapshotFiles() : Promise.resolve([] as string[]),
+        keepVideo ? getTimelapseFiles() : Promise.resolve([] as string[]),
+    ]);
     if (snapshots.length === 0 && videos.length === 0) {
         return null;
     }
@@ -44,6 +72,7 @@ export async function archiveGrow() {
         pluginName: "GrowCast Timelapse",
         title: "Camera",
         files: [],
+        datasets: datasets ?? ["snapshots", "timelapse"],
         widgets: [
             ...(videos[0]
                 ? [{

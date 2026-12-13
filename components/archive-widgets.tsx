@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import {ArchiveInfoRow, ArchivePanel} from "@/components/archive-board";
+import {ArchiveHistoryWidget} from "@/components/archive-history";
 import {archiveRelativePublicUrl} from "@/lib/archive-view";
 import {WORKSPACE_HAIRLINE, WORKSPACE_PAD, WORKSPACE_SPLIT_B, WORKSPACE_TITLE} from "@/lib/workspace";
 import {markdownUrlTransform} from "@/lib/url-policy";
@@ -152,9 +153,11 @@ function ScoreCell({score}: {score: number}) {
 
 function ArchiveWidgetBody({
     archiveId,
+    pluginId,
     widget,
 }: {
     archiveId: string;
+    pluginId?: string;
     widget: ArchiveWidget;
 }) {
     switch (widget.kind) {
@@ -227,6 +230,47 @@ function ArchiveWidgetBody({
                 <video src={url} controls playsInline className="w-full bg-black" />
             );
         }
+        case "table":
+            return (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                        <thead>
+                            <tr className={`border-b ${WORKSPACE_HAIRLINE}`}>
+                                {widget.columns.map((column) => (
+                                    <th
+                                        key={column.key}
+                                        className="py-2 pr-3 font-medium text-zinc-500 dark:text-zinc-400"
+                                    >
+                                        {column.label}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {widget.rows.map((row, index) => (
+                                <tr key={index} className={`border-b ${WORKSPACE_HAIRLINE} last:border-b-0`}>
+                                    {widget.columns.map((column) => (
+                                        <td key={column.key} className="py-2 pr-3 tabular-nums text-zinc-900 dark:text-zinc-100">
+                                            {row.cells[column.key] ?? "—"}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            );
+        case "history":
+            if (!pluginId) {
+                return null;
+            }
+            return (
+                <ArchiveHistoryWidget
+                    archiveId={archiveId}
+                    pluginId={pluginId}
+                    widget={widget}
+                />
+            );
         case "ai-days":
             return (
                 <div className="space-y-4">
@@ -268,9 +312,11 @@ function ArchiveWidgetBody({
 
 export function ArchiveWidgetList({
     archiveId,
+    pluginId,
     widgets,
 }: {
     archiveId: string;
+    pluginId?: string;
     widgets: ArchiveWidget[];
 }) {
     if (widgets.length === 0) {
@@ -284,7 +330,7 @@ export function ArchiveWidgetList({
                     className={index < widgets.length - 1 ? WORKSPACE_SPLIT_B : undefined}
                 >
                     <ArchivePanel title={widget.title}>
-                        <ArchiveWidgetBody archiveId={archiveId} widget={widget} />
+                        <ArchiveWidgetBody archiveId={archiveId} pluginId={pluginId} widget={widget} />
                     </ArchivePanel>
                 </div>
             ))}
@@ -294,11 +340,13 @@ export function ArchiveWidgetList({
 
 export function ArchivePluginSection({
     archiveId,
+    pluginId,
     title,
     pluginName,
     widgets,
 }: {
     archiveId: string;
+    pluginId: string;
     title: string;
     pluginName: string;
     widgets: ArchiveWidget[];
@@ -314,7 +362,7 @@ export function ArchivePluginSection({
                     <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{pluginName}</p>
                 ) : null}
             </header>
-            <ArchiveWidgetList archiveId={archiveId} widgets={widgets} />
+            <ArchiveWidgetList archiveId={archiveId} pluginId={pluginId} widgets={widgets} />
         </section>
     );
 }

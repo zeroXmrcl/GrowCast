@@ -56,6 +56,18 @@ export function PastGrowSummary({archive}: {archive: ArchivedGrow}) {
 
     return (
         <ArchiveBoard>
+            {dry ? (
+                <div className={`${WORKSPACE_PAD} border-b ${WORKSPACE_HAIRLINE}`}>
+                    <p className="text-sm text-zinc-500 dark:text-zinc-400">Harvest yield</p>
+                    <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-100">
+                        {dry}
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">Dry weight</p>
+                    {wet ? (
+                        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Wet weight {wet}</p>
+                    ) : null}
+                </div>
+            ) : null}
             <div className="grid lg:grid-cols-2">
                 <ArchivePanel title="Details" split>
                     <dl className="space-y-3 text-sm">

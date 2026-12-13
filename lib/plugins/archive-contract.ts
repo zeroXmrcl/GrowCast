@@ -1,12 +1,18 @@
 import {mkdir, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {asBoolean, asNumber, asString, isRecord} from "@/lib/coerce";
+import {isArchiveDatasetId} from "@/lib/plugins/archive-datasets";
 import {isPluginId} from "@/lib/plugins/ids";
 import type {
     ArchiveAiDay,
     ArchiveGalleryItem,
+    ArchiveHistoryFormat,
+    ArchiveHistoryRange,
+    ArchiveHistorySeries,
     ArchiveSeriesLine,
     ArchiveStat,
+    ArchiveTableColumn,
+    ArchiveTableRow,
     ArchiveWidget,
     PluginGrowArchive,
 } from "@/lib/plugins/types";
@@ -125,6 +131,79 @@ function normalizeGalleryItem(raw: unknown): ArchiveGalleryItem | null {
     return alt ? {src, alt} : {src};
 }
 
+const HISTORY_FORMATS = new Set<ArchiveHistoryFormat>([
+    "climate-days",
+    "energy-series",
+    "solar-split",
+    "duty-grid",
+    "water-bars",
+]);
+
+const HISTORY_RANGES = new Set<ArchiveHistoryRange>(["day", "week", "grow"]);
+
+function normalizeHistoryRanges(raw: unknown): ArchiveHistoryRange[] {
+    if (!Array.isArray(raw)) {
+        return ["day", "week", "grow"];
+    }
+    const out: ArchiveHistoryRange[] = [];
+    for (const item of raw) {
+        const value = asString(item).trim() as ArchiveHistoryRange;
+        if (HISTORY_RANGES.has(value) && !out.includes(value)) {
+            out.push(value);
+        }
+    }
+    return out;
+}
+
+function normalizeHistorySeries(raw: unknown): ArchiveHistorySeries | null {
+    if (!isRecord(raw)) {
+        return null;
+    }
+    const key = asString(raw.key).trim() || asString(raw.label).trim();
+    const label = asString(raw.label).trim() || key;
+    if (!key || !label) {
+        return null;
+    }
+    const line: ArchiveHistorySeries = {key, label};
+    const color = asString(raw.color).trim();
+    const unit = asString(raw.unit).trim();
+    if (color) {
+        line.color = color;
+    }
+    if (unit) {
+        line.unit = unit;
+    }
+    return line;
+}
+
+function normalizeTableColumn(raw: unknown): ArchiveTableColumn | null {
+    if (typeof raw === "string") {
+        const label = raw.trim();
+        return label ? {key: label, label} : null;
+    }
+    if (!isRecord(raw)) {
+        return null;
+    }
+    const key = asString(raw.key).trim() || asString(raw.label).trim();
+    const label = asString(raw.label).trim() || key;
+    return key && label ? {key, label} : null;
+}
+
+function normalizeTableRow(raw: unknown, columns: ArchiveTableColumn[]): ArchiveTableRow | null {
+    if (!isRecord(raw)) {
+        return null;
+    }
+    const source = isRecord(raw.cells) ? raw.cells : raw;
+    const cells: Record<string, string> = {};
+    for (const column of columns) {
+        const value = asString(source[column.key]).trim();
+        if (value) {
+            cells[column.key] = value;
+        }
+    }
+    return Object.keys(cells).length > 0 ? {cells} : null;
+}
+
 function normalizeAiDay(raw: unknown): ArchiveAiDay | null {
     if (!isRecord(raw)) {
         return null;
@@ -166,6 +245,10 @@ function widgetHasContent(widget: ArchiveWidget): boolean {
             return widget.src.trim().length > 0;
         case "ai-days":
             return widget.days.length > 0;
+        case "history":
+            return widget.file.trim().length > 0;
+        case "table":
+            return widget.columns.length > 0 && widget.rows.length > 0;
         default:
             return false;
     }
@@ -231,6 +314,41 @@ function normalizeWidget(raw: unknown, index: number): ArchiveWidget | null {
             : [];
         return {id, kind: "ai-days", title, order, days};
     }
+    if (kind === "history") {
+        const file = asString(raw.file).trim().replace(/^\/+/, "").split(path.sep).join("/");
+        const format = asString(raw.format).trim() as ArchiveHistoryFormat;
+        if (!file || file.includes("..") || !HISTORY_FORMATS.has(format)) {
+            return null;
+        }
+        const ranges = normalizeHistoryRanges(raw.ranges);
+        const historySeries = Array.isArray(raw.series)
+            ? raw.series.map(normalizeHistorySeries).filter((item): item is ArchiveHistorySeries => item !== null)
+            : [];
+        const unit = asString(raw.unit).trim();
+        const jsonPath = asString(raw.path).trim();
+        return {
+            id,
+            kind: "history",
+            title,
+            order,
+            file,
+            format,
+            ...(ranges.length > 0 ? {ranges} : {}),
+            ...(historySeries.length > 0 ? {series: historySeries} : {}),
+            stacked: asBoolean(raw.stacked, false) || undefined,
+            ...(unit ? {unit} : {}),
+            ...(jsonPath && !jsonPath.includes(".") ? {path: jsonPath} : {}),
+        };
+    }
+    if (kind === "table") {
+        const columns = Array.isArray(raw.columns)
+            ? raw.columns.map(normalizeTableColumn).filter((item): item is ArchiveTableColumn => item !== null).slice(0, 8)
+            : [];
+        const rows = Array.isArray(raw.rows)
+            ? raw.rows.map((row) => normalizeTableRow(row, columns)).filter((item): item is ArchiveTableRow => item !== null).slice(0, MAX_STATS)
+            : [];
+        return {id, kind: "table", title, order, columns, rows};
+    }
     return null;
 }
 
@@ -275,6 +393,9 @@ export function normalizePluginGrowArchive(
         return null;
     }
     const title = asString(raw.title).trim() || pluginName || pluginId;
+    const datasets = Array.isArray(raw.datasets)
+        ? [...new Set(raw.datasets.map((item) => asString(item).trim()).filter(isArchiveDatasetId))].slice(0, 16)
+        : [];
     return {
         version: PLUGIN_GROW_ARCHIVE_VERSION,
         pluginId,
@@ -282,6 +403,7 @@ export function normalizePluginGrowArchive(
         title,
         files,
         widgets,
+        ...(datasets.length > 0 ? {datasets} : {}),
     };
 }
 
