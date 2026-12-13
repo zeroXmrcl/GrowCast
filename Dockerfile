@@ -37,11 +37,11 @@ COPY --from=builder /app/node_modules/@img ./node_modules/@img
 COPY --from=builder /app/node_modules/sharp ./node_modules/sharp
 COPY --from=builder /app/node_modules/webp-wasm ./node_modules/webp-wasm
 COPY --from=builder /app/node_modules/jpeg-js ./node_modules/jpeg-js
-# Standalone tracing keeps next/dist but drops most of it, including
-# dist/client/components/navigation that next/navigation.js requires.
-# Plugin hosts createRequire() next/navigation, next/server, next/headers,
-# and next/cache at runtime, so copy the complete package like sharp.
-COPY --from=builder /app/node_modules/next ./node_modules/next
+# Standalone tracing ships a trimmed react/next tree. Plugin hosts import
+# react/jsx-runtime, next/*, pino, and other bare packages Next's loader
+# resolves from /app/node_modules. Stage the full packages from the builder
+# (react, react-dom, next, scheduler, production deps, plus host externals).
+COPY --from=builder /app/.plugin-host-runtime/node_modules ./node_modules
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \

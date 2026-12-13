@@ -24,11 +24,13 @@ describe("Next entry shims traced into the standalone image", () => {
         }
     });
 
-    it("the runtime image copies the complete next package", () => {
+    it("the runtime image copies staged plugin-host packages including next", () => {
         const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
         assert.match(
             dockerfile,
-            /COPY --from=builder \/app\/node_modules\/next \.\/node_modules\/next/,
+            /COPY --from=builder \/app\/\.plugin-host-runtime\/node_modules \.\/node_modules/,
         );
+        const build = readFileSync(path.join(root, "package.json"), "utf8");
+        assert.match(build, /stage-plugin-host-runtime\.mjs/);
     });
 });
