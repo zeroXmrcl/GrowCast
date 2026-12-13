@@ -23,4 +23,12 @@ describe("Next entry shims traced into the standalone image", () => {
             assert.ok(readFileSync(headers, "utf8").length > 0);
         }
     });
+
+    it("the runtime image copies the complete next package", () => {
+        const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
+        assert.match(
+            dockerfile,
+            /COPY --from=builder \/app\/node_modules\/next \.\/node_modules\/next/,
+        );
+    });
 });

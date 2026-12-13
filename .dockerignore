@@ -8,7 +8,9 @@ public/yourPictures
 extensions/*
 !extensions/.placeExtensionFolderHere
 plugins/**/ui/node_modules
+plugins/**/node_modules
 plugins/**/__pycache__
+plugins/**/tests
 plugins/timelapse/snapshots
 plugins/timelapse/timelapse
 node_modules
