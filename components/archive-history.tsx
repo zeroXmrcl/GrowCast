@@ -28,7 +28,7 @@ function finite(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value);
 }
 
-function rangeMs(range: ArchiveHistoryRange, endMs: number): number {
+function rangeMs(range: ArchiveHistoryRange): number {
     if (range === "day") {
         return 24 * 60 * 60 * 1000;
     }
@@ -413,7 +413,6 @@ export function ArchiveHistoryWidget({
 
     useEffect(() => {
         if (!url) {
-            setError(true);
             return;
         }
         let cancelled = false;
@@ -449,7 +448,7 @@ export function ArchiveHistoryWidget({
             return samples;
         }
         const endMs = samples[samples.length - 1]?.ms ?? 0;
-        const window = rangeMs(range, endMs);
+        const window = rangeMs(range);
         const startMs = Number.isFinite(window) ? endMs - window : samples[0]?.ms ?? 0;
         return downsample(
             samples.filter((sample) => sample.ms >= startMs),
