@@ -38,7 +38,21 @@ function generateSpanId(): string {
 export function proxy(request: NextRequest) {
   if (isBodyMethod(request.method)) {
     const cap = maxBodyBytesFor(request.method, request.nextUrl.pathname);
-    if (contentLengthExceedsCap(request.headers.get("content-length"), cap)) {
+    const contentLength = request.headers.get("content-length");
+    if (contentLengthExceedsCap(contentLength, cap)) {
+      // A rejected body never reaches a route or server action, so say so in the log.
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          event: "http.payload_too_large",
+          method: request.method,
+          path: request.nextUrl.pathname,
+          content_length: contentLength,
+          transfer_encoding: request.headers.get("transfer-encoding"),
+          content_type: request.headers.get("content-type")?.split(";")[0] ?? null,
+          cap_bytes: cap,
+        }),
+      );
       return payloadTooLargeResponse(request.method, request.nextUrl.pathname);
     }
   }

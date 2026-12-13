@@ -8,11 +8,13 @@ import {
     AdminCheckboxRow,
     AdminField,
     AdminInput,
+    AdminNotice,
     AdminSelect,
     AdminTextarea,
 } from "@/components/admin/ui";
 import type {AdminActionResult} from "@/lib/admin/action-result";
 import {adminNoticeRefreshes} from "@/lib/admin/action-result";
+import {stripEmptyFileParts} from "@/lib/admin/archive-form-data";
 import {publishAdminNotice} from "@/lib/admin/publish-notice";
 import {todayDateOnly} from "@/lib/date-only";
 import {encodeArchiveDatasetKey} from "@/lib/plugins/archive-datasets";
@@ -23,6 +25,9 @@ type CompleteGrowPanelProps = {
     plugins: ArchiveCandidatePlugin[];
     completeAction: (formData: FormData) => Promise<AdminActionResult>;
 };
+
+const ARCHIVE_REQUEST_FAILED =
+    "The server did not accept the archive request. Nothing was archived. Reload the page and try again.";
 
 function datasetKeys(plugins: ArchiveCandidatePlugin[]): string[] {
     return plugins.flatMap((plugin) =>
@@ -45,6 +50,7 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
     const router = useRouter();
     const [dialogOpen, setDialogOpen] = useState(false);
     const [pending, setPending] = useState(false);
+    const [archiveError, setArchiveError] = useState<string | null>(null);
     const [formElement, setFormElement] = useState<HTMLFormElement | null>(null);
     const [included, setIncluded] = useState<Record<string, boolean>>(() => defaultIncluded(plugins));
     const keys = datasetKeys(plugins);
@@ -54,6 +60,7 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
     function openDialog(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setFormElement(event.currentTarget);
+        setArchiveError(null);
         setDialogOpen(true);
     }
 
@@ -66,6 +73,8 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
             return;
         }
         const data = new FormData(formElement);
+        // An untouched photo input would add an empty file part to the request.
+        stripEmptyFileParts(data);
         data.set("confirmArchive", "on");
         data.set("archivePluginsSubmitted", "1");
         data.delete("archivePlugin");
@@ -83,6 +92,7 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
             }
         }
         setPending(true);
+        setArchiveError(null);
         try {
             const result = await completeAction(data);
             publishAdminNotice(result.notice);
@@ -90,6 +100,10 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
             if (adminNoticeRefreshes(result.notice)) {
                 router.refresh();
             }
+        } catch {
+            // Keep the dialog open so the failure stays visible and the form can be retried.
+            setArchiveError(ARCHIVE_REQUEST_FAILED);
+            publishAdminNotice({title: "Archive failed", body: ARCHIVE_REQUEST_FAILED, tone: "danger"});
         } finally {
             setPending(false);
         }
@@ -219,6 +233,13 @@ export function CompleteGrowPanel({growId, plugins, completeAction}: CompleteGro
                                 </>
                             )}
                         </div>
+                        {archiveError ? (
+                            <div className="mt-4">
+                                <AdminNotice tone="danger" title="Archive failed">
+                                    {archiveError}
+                                </AdminNotice>
+                            </div>
+                        ) : null}
                         <div className="mt-5 flex flex-wrap justify-end gap-2">
                             <AdminButton type="button" onClick={() => setDialogOpen(false)} disabled={pending}>
                                 Cancel
