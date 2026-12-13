@@ -6,37 +6,47 @@ import {
     COVER_FADE_MS,
     COVER_MIN_MS,
     coverShouldHide,
+    hlsLiveConfig,
     hlsPlaylistUrl,
+    hlsWatchdogAction,
+    prefersNativeHls,
 } from "@/lib/overlay-hls";
-import {
-    EMPTY_CAMERA_LOOK,
-    cameraLookFilterCss,
-    cameraLookTemperatureStyle,
-    type CameraLook,
-} from "@/lib/restream/camera-look";
+import type {CSSProperties} from "react";
 
 const RETRY_MS = 2000;
 const CLOCK_MS = 250;
+const WATCHDOG_MS = 1000;
+const SNAPSHOT_MS = 2000;
+const POSTER_KEY = "growcast.camera-poster";
+const POSTER_SAVE_MS = 20_000;
+const NATIVE_HLS_TYPE = "application/vnd.apple.mpegurl";
 
 export default function OverlayCamera({
     streamUrl,
-    look = EMPTY_CAMERA_LOOK,
+    lookCss,
+    temperatureStyle,
     title = "Grow stream",
 }: {
     streamUrl: string;
-    look?: CameraLook;
+    lookCss?: string;
+    temperatureStyle?: CSSProperties;
     title?: string;
 }) {
     const playlist = hlsPlaylistUrl(streamUrl);
     const videoRef = useRef<HTMLVideoElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const tapRef = useRef<(() => void) | null>(null);
     const [fatal, setFatal] = useState(false);
     const [playing, setPlaying] = useState(false);
+    const [everPlayed, setEverPlayed] = useState(false);
+    const [needsTap, setNeedsTap] = useState(false);
     const [hasFrame, setHasFrame] = useState(false);
     const [shownAtMs, setShownAtMs] = useState<number | null>(null);
     const [nowMs, setNowMs] = useState(() => Date.now());
     const hide = coverShouldHide({fatal, playing, shownAtMs, nowMs});
-    const showCover = !hide;
+    // Until the first frame the cover is up (never a bare black box). After
+    // that it only returns on a failure, with the usual 3 s floor.
+    const showCover = !hide || (!everPlayed && !needsTap);
 
     useEffect(() => {
         if (!hide || shownAtMs === null) {
@@ -59,6 +69,44 @@ export default function OverlayCamera({
     }, [showCover]);
 
     useEffect(() => {
+        // Last frame of the previous visit, so a reload or a return from a
+        // page without the camera shows the scene (blurred) instead of black.
+        const canvas = canvasRef.current;
+        if (!canvas) {
+            return;
+        }
+        let poster: string | null = null;
+        try {
+            poster = window.sessionStorage.getItem(POSTER_KEY);
+        } catch {
+            poster = null;
+        }
+        if (!poster) {
+            return;
+        }
+        let cancelled = false;
+        const img = new Image();
+        img.onload = () => {
+            if (cancelled || !canvasRef.current) {
+                return;
+            }
+            const target = canvasRef.current;
+            const ctx = target.getContext("2d");
+            if (!ctx) {
+                return;
+            }
+            target.width = img.naturalWidth;
+            target.height = img.naturalHeight;
+            ctx.drawImage(img, 0, 0);
+            setHasFrame(true);
+        };
+        img.src = poster;
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
         const video = videoRef.current;
         if (!video || !playlist) {
             return;
@@ -68,6 +116,13 @@ export default function OverlayCamera({
         let retry: number | null = null;
         let nativeOnError: (() => void) | null = null;
         let resettingNative = false;
+        let attachedAt = Date.now();
+        let lastProgress = Date.now();
+        let lastSnapshot = 0;
+        let lastPosterSave = 0;
+        let played = false;
+        let blocked = false;
+        const native = prefersNativeHls(video.canPlayType(NATIVE_HLS_TYPE));
 
         const scheduleRetry = (fn: () => void) => {
             if (retry !== null) {
@@ -81,11 +136,33 @@ export default function OverlayCamera({
             }, RETRY_MS);
         };
 
-        const snapshot = () => {
+        const savePoster = (canvas: HTMLCanvasElement) => {
+            const now = Date.now();
+            if (now - lastPosterSave < POSTER_SAVE_MS) {
+                return;
+            }
+            lastPosterSave = now;
+            try {
+                const thumb = document.createElement("canvas");
+                thumb.width = 480;
+                thumb.height = Math.round((canvas.height / canvas.width) * 480) || 270;
+                thumb.getContext("2d")?.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+                window.sessionStorage.setItem(POSTER_KEY, thumb.toDataURL("image/jpeg", 0.5));
+            } catch {
+                // Storage full, private mode, or a tainted canvas: no poster.
+            }
+        };
+
+        const snapshot = (force = false) => {
             const canvas = canvasRef.current;
             if (!canvas || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
                 return;
             }
+            const now = Date.now();
+            if (!force && now - lastSnapshot < SNAPSHOT_MS) {
+                return;
+            }
+            lastSnapshot = now;
             const width = video.videoWidth || 1280;
             const height = video.videoHeight || 720;
             if (canvas.width !== width || canvas.height !== height) {
@@ -99,15 +176,25 @@ export default function OverlayCamera({
             try {
                 ctx.drawImage(video, 0, 0, width, height);
                 setHasFrame(true);
+                savePoster(canvas);
             } catch {
                 // Cross-origin native HLS can taint the canvas.
             }
         };
 
-        const onPlaying = () => {
-            setPlaying(true);
-            setFatal(false);
+        const onTimeUpdate = () => {
+            lastProgress = Date.now();
             snapshot();
+        };
+        const onPlaying = () => {
+            played = true;
+            blocked = false;
+            lastProgress = Date.now();
+            setPlaying(true);
+            setEverPlayed(true);
+            setNeedsTap(false);
+            setFatal(false);
+            snapshot(true);
         };
         const onPauseOrWaiting = () => {
             setPlaying(video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.paused);
@@ -121,17 +208,36 @@ export default function OverlayCamera({
             }
         };
 
+        // Muted inline autoplay is refused in iOS Low Power Mode and by some
+        // data-saver settings. Without a control the viewer sees black forever,
+        // so offer one tap.
+        const tryPlay = () => {
+            void video.play().catch((error: unknown) => {
+                if (!cancelled && error instanceof DOMException && error.name === "NotAllowedError") {
+                    blocked = true;
+                    setNeedsTap(true);
+                }
+            });
+        };
+        tapRef.current = () => {
+            blocked = false;
+            setNeedsTap(false);
+            tryPlay();
+        };
+
         const attach = () => {
             if (cancelled) {
                 return;
             }
+            attachedAt = Date.now();
+            lastProgress = attachedAt;
             hls?.destroy();
             hls = null;
-            if (Hls.isSupported()) {
-                hls = new Hls({enableWorker: false, backBufferLength: 30});
+            if (!native && Hls.isSupported()) {
+                hls = new Hls(hlsLiveConfig());
                 hls.attachMedia(video);
                 hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                    void video.play().catch(() => undefined);
+                    tryPlay();
                 });
                 hls.on(Hls.Events.ERROR, (_event, data) => {
                     if (data.fatal) {
@@ -150,41 +256,70 @@ export default function OverlayCamera({
                         return;
                     }
                     fail();
-                    scheduleRetry(() => {
-                        if (cancelled || !nativeOnError) {
-                            return;
-                        }
-                        resettingNative = true;
-                        video.removeEventListener("error", nativeOnError);
-                        video.removeAttribute("src");
-                        video.load();
-                        video.addEventListener("error", nativeOnError);
-                        resettingNative = false;
-                        video.src = playlist;
-                        void video.play().catch(() => undefined);
-                    });
+                    scheduleRetry(restartNative);
                 };
                 video.addEventListener("error", nativeOnError);
             }
             video.src = playlist;
+            tryPlay();
         };
+
+        const restartNative = () => {
+            if (cancelled || !nativeOnError) {
+                return;
+            }
+            resettingNative = true;
+            video.removeEventListener("error", nativeOnError);
+            video.removeAttribute("src");
+            video.load();
+            video.addEventListener("error", nativeOnError);
+            resettingNative = false;
+            attach();
+        };
+
+        // hls.js can end up idle without a fatal error (for example after a
+        // 404 on the first segment), and a stream can stop advancing. Neither
+        // reaches the fatal handler, so re-attach from a timer.
+        const watchdog = window.setInterval(() => {
+            if (cancelled || blocked || retry !== null) {
+                return;
+            }
+            const action = hlsWatchdogAction({
+                attachedAtMs: attachedAt,
+                nowMs: Date.now(),
+                everPlayed: played,
+                lastProgressMs: lastProgress,
+                paused: video.paused,
+            });
+            if (action !== "restart") {
+                return;
+            }
+            fail();
+            played = false;
+            if (hls) {
+                attach();
+            } else {
+                restartNative();
+            }
+        }, WATCHDOG_MS);
 
         video.addEventListener("playing", onPlaying);
         video.addEventListener("pause", onPauseOrWaiting);
         video.addEventListener("waiting", onPauseOrWaiting);
-        video.addEventListener("timeupdate", snapshot);
+        video.addEventListener("timeupdate", onTimeUpdate);
         attach();
-        void video.play().catch(() => undefined);
 
         return () => {
             cancelled = true;
+            window.clearInterval(watchdog);
+            tapRef.current = null;
             if (retry !== null) {
                 window.clearTimeout(retry);
             }
             video.removeEventListener("playing", onPlaying);
             video.removeEventListener("pause", onPauseOrWaiting);
             video.removeEventListener("waiting", onPauseOrWaiting);
-            video.removeEventListener("timeupdate", snapshot);
+            video.removeEventListener("timeupdate", onTimeUpdate);
             if (nativeOnError) {
                 video.removeEventListener("error", nativeOnError);
             }
@@ -198,7 +333,7 @@ export default function OverlayCamera({
         return null;
     }
 
-    const filter = cameraLookFilterCss(look);
+    const filter = lookCss?.trim() ?? "";
 
     return (
         <div className="relative h-full w-full overflow-hidden bg-zinc-950">
@@ -235,7 +370,7 @@ export default function OverlayCamera({
                 <div
                     aria-hidden
                     className="pointer-events-none absolute inset-0"
-                    style={cameraLookTemperatureStyle(look.temperature)}
+                    style={temperatureStyle ?? {display: "none"}}
                 />
             </div>
             <div
@@ -260,8 +395,21 @@ export default function OverlayCamera({
                     <img src="/growCastLogo_green.svg" alt="" width={56} height={56} />
                     <span className="text-[36px] font-semibold tracking-tight text-zinc-50">GrowCast</span>
                 </div>
-                <p className="growcast-cover-breathe text-xs font-medium uppercase tracking-[0.16em] text-zinc-300">Reconnecting</p>
+                {fatal ? (
+                    <p className="growcast-cover-breathe text-xs font-medium uppercase tracking-[0.16em] text-zinc-300">Reconnecting</p>
+                ) : (
+                    <p className="growcast-cover-breathe text-xs font-medium uppercase tracking-[0.16em] text-zinc-300">Connecting</p>
+                )}
             </div>
+            {needsTap ? (
+                <button
+                    type="button"
+                    onClick={() => tapRef.current?.()}
+                    className="absolute inset-0 flex cursor-pointer items-center justify-center bg-zinc-950/60 text-sm font-medium text-zinc-50"
+                >
+                    Tap to play
+                </button>
+            ) : null}
         </div>
     );
 }

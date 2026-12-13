@@ -1,6 +1,6 @@
 import {isRecord} from "@/lib/coerce";
-import {parseCameraLook} from "@/lib/restream/camera-look";
-import {writeCameraLook} from "@/lib/restream/camera-look-store";
+import {parseCameraLook} from "@/lib/camera-look";
+import {writeCameraLook} from "@/lib/camera-look-store";
 
 export type ApplyCameraLookResult =
     | {ok: true}

@@ -3,6 +3,7 @@ import {redirect} from "next/navigation";
 import {
     deleteArchiveAction,
     deleteArchiveMediaAction,
+    reopenArchiveAction,
     updateArchiveAction,
 } from "@/app/admin/archives/actions";
 import {AdminBand, AdminBandGroup} from "@/app/admin/admin-band";
@@ -20,6 +21,7 @@ import {withNotice} from "@/lib/admin/notice";
 import {
     archiveMediaUrl,
     getArchivedGrow,
+    getArchiveHarvestFiles,
     getArchivePictureFiles,
     getArchiveSnapshotFiles,
     getArchiveTimelapseFile,
@@ -100,9 +102,10 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
         redirect(withNotice("/admin/archives", "archive_not_found"));
     }
 
-    const [snapshotFiles, pictureFiles, timelapseFile] = await Promise.all([
+    const [snapshotFiles, pictureFiles, harvestFiles, timelapseFile] = await Promise.all([
         getArchiveSnapshotFiles(archiveId),
         getArchivePictureFiles(archiveId),
+        getArchiveHarvestFiles(archiveId),
         getArchiveTimelapseFile(archiveId),
     ]);
 
@@ -113,6 +116,10 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
     const pictures = pictureFiles.map((name) => ({
         name,
         url: archiveMediaUrl(archiveId, "pictures", name),
+    }));
+    const harvest = harvestFiles.map((name) => ({
+        name,
+        url: archiveMediaUrl(archiveId, "harvest", name),
     }));
 
     const {grow, completion} = archive;
@@ -131,6 +138,12 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
             }
             actions={
                 <div className="flex items-center gap-3">
+                    <a
+                        href={`/api/archives/${archiveId}/export`}
+                        className="shrink-0 text-sm text-(--admin-muted) hover:text-(--admin-text)"
+                    >
+                        Download ZIP
+                    </a>
                     <Link
                         href={`/grows/${archiveId}`}
                         target="_blank"
@@ -156,13 +169,41 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
                             <AdminField label="Strain">
                                 <AdminInput name="strain" defaultValue={grow.details.strain}/>
                             </AdminField>
-                            <AdminField label="Yield (grams)">
+                            <AdminField label="Wet weight (grams)">
                                 <AdminInput
-                                    name="yieldGrams"
+                                    name="wetWeightGrams"
                                     type="number"
                                     min={0}
                                     step="0.1"
-                                    defaultValue={completion.yieldGrams ?? ""}
+                                    defaultValue={completion.wetWeightGrams ?? ""}
+                                />
+                            </AdminField>
+                            <AdminField label="Dry weight (grams)">
+                                <AdminInput
+                                    name="dryWeightGrams"
+                                    type="number"
+                                    min={0}
+                                    step="0.1"
+                                    defaultValue={completion.dryWeightGrams ?? completion.yieldGrams ?? ""}
+                                />
+                            </AdminField>
+                            <AdminField label="Drying duration (days)">
+                                <AdminInput
+                                    name="dryingDays"
+                                    type="number"
+                                    min={0}
+                                    step="1"
+                                    defaultValue={completion.dryingDays ?? ""}
+                                />
+                            </AdminField>
+                            <AdminField label="Rating">
+                                <AdminInput
+                                    name="rating"
+                                    type="number"
+                                    min={1}
+                                    max={5}
+                                    step="1"
+                                    defaultValue={completion.rating ?? ""}
                                 />
                             </AdminField>
                             <AdminField label="Date of Seeding">
@@ -206,6 +247,13 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
                     files={pictures}
                 />
 
+                <MediaDeleteGrid
+                    archiveId={archiveId}
+                    kind="harvest"
+                    title="Harvest photos"
+                    files={harvest}
+                />
+
                 {timelapseFile ? (
                     <AdminImmediateForm action={deleteArchiveMediaAction}>
                         <AdminBand id="timelapse" title="Timelapse">
@@ -229,6 +277,24 @@ export default async function ArchiveEditorPage({params}: ArchiveEditorPageProps
                         </AdminBand>
                     </AdminImmediateForm>
                 ) : null}
+
+                <AdminImmediateForm action={reopenArchiveAction}>
+                    <AdminBand id="reopen" title="Reopen grow">
+                        <input type="hidden" name="archiveId" value={archiveId}/>
+                        <p className="mb-4 text-sm text-(--admin-muted)">
+                            Copy this archive back to the current grow. The current grow is replaced.
+                            The archive stays on Past Grows.
+                        </p>
+                        <AdminCheckboxRow
+                            name="confirmReopen"
+                            required
+                            label="Replace the current grow with this archived grow"
+                        />
+                        <AdminButton type="submit" className="mt-4">
+                            Reopen as current grow
+                        </AdminButton>
+                    </AdminBand>
+                </AdminImmediateForm>
 
                 <form action={deleteArchiveAction}>
                     <AdminBand id="danger" title="Danger Zone">

@@ -31,3 +31,24 @@ export function growDurationDays(seededAt: string, harvestedAt: string): number 
     const days = Math.round((end.getTime() - start.getTime()) / 86400000);
     return days >= 0 ? days : null;
 }
+
+export function formatGrams(value: number | null | undefined): string | null {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        return null;
+    }
+    return `${value} g`;
+}
+
+export function formatRating(value: number | null | undefined): string | null {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 5) {
+        return null;
+    }
+    return `${value} / 5`;
+}
+
+export function formatDryingDays(value: number | null | undefined): string | null {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        return null;
+    }
+    return value === 1 ? "1 day" : `${value} days`;
+}

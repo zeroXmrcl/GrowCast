@@ -98,9 +98,10 @@ export async function startReplaceAction(formData: FormData): Promise<SecurityAc
     if (!gate.ok) {
         return {ok: false, message: passwordMessage(gate)};
     }
+    const account = getAdminAccount();
     const factor = await consumeSecondFactor(
-        accountOf(gate.account),
-        gate.account.secret,
+        accountOf(account),
+        account.secret,
         String(formData.get("code") ?? ""),
         "totp",
     );
@@ -113,7 +114,7 @@ export async function startReplaceAction(formData: FormData): Promise<SecurityAc
         };
     }
     resetAdminSecurityAttempts(key);
-    await beginTotpSetup(accountOf(gate.account), gate.account.secret, gate.account.username);
+    await beginTotpSetup(accountOf(account), account.secret, account.username);
     return {ok: true, refresh: true};
 }
 
@@ -124,16 +125,17 @@ export async function regenerateRecoveryAction(formData: FormData): Promise<Secu
     if (!gate.ok) {
         return {ok: false, message: passwordMessage(gate)};
     }
+    const account = getAdminAccount();
     const factor = await consumeSecondFactor(
-        accountOf(gate.account),
-        gate.account.secret,
+        accountOf(account),
+        account.secret,
         String(formData.get("code") ?? ""),
         "totp",
     );
     if (!factor.ok) {
         return {ok: false, message: "That password or code was not accepted."};
     }
-    const replaced = await replaceRecoveryCodes(accountOf(gate.account), gate.account.secret);
+    const replaced = await replaceRecoveryCodes(accountOf(account), account.secret);
     if (!replaced.ok) {
         return {ok: false, message: "Authenticator data could not be updated."};
     }
@@ -148,10 +150,11 @@ export async function disableTotpAction(formData: FormData): Promise<SecurityAct
     if (!gate.ok) {
         return {ok: false, message: passwordMessage(gate)};
     }
+    const account = getAdminAccount();
     const kind = formData.get("kind") === "recovery" ? "recovery" : "totp";
     const factor = await consumeSecondFactor(
-        accountOf(gate.account),
-        gate.account.secret,
+        accountOf(account),
+        account.secret,
         String(formData.get("code") ?? ""),
         kind,
     );

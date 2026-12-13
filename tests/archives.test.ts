@@ -103,6 +103,9 @@ describe("completeCurrentGrow", () => {
             assert.equal(archive.media.snapshotCount, 2);
             assert.equal(archive.media.hasTimelapse, true);
             assert.equal(archive.media.pictureCount, 1);
+            assert.equal(archive.media.harvestCount, 0);
+            assert.equal(archive.completion.wetWeightGrams, null);
+            assert.equal(archive.completion.dryWeightGrams, 120.5);
             assert.equal(archive.grow.name, "Blue Dream Run");
             assert.equal(archive.grow.details.strain, "Blue Dream");
 
@@ -485,6 +488,10 @@ describe("parseCompleteGrowForm", () => {
         assert.deepEqual(parseCompleteGrowForm(form), {
             harvestedAt: "2026-04-20",
             yieldGrams: 150.5,
+            wetWeightGrams: null,
+            dryWeightGrams: 150.5,
+            dryingDays: null,
+            rating: null,
             finalNotes: "solid harvest",
         });
     });
@@ -497,6 +504,10 @@ describe("parseCompleteGrowForm", () => {
         assert.deepEqual(parseCompleteGrowForm(form), {
             harvestedAt: "2026-04-20",
             yieldGrams: null,
+            wetWeightGrams: null,
+            dryWeightGrams: null,
+            dryingDays: null,
+            rating: null,
             finalNotes: "",
             expectedGrowId: "grow-001",
         });
@@ -508,6 +519,10 @@ describe("parseCompleteGrowForm", () => {
         assert.deepEqual(parseCompleteGrowForm(form), {
             harvestedAt: "",
             yieldGrams: null,
+            wetWeightGrams: null,
+            dryWeightGrams: null,
+            dryingDays: null,
+            rating: null,
             finalNotes: "",
         });
     });

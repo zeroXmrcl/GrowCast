@@ -8,7 +8,7 @@ export const WORKSPACE_EASING = OVERLAY_EASING_ENTER;
 export const WORKSPACE_CAM_ENERGY_PX = 320;
 
 export const WORKSPACE_BOARD_CLASS =
-    "growcast-board overflow-hidden border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950";
+    "growcast-board relative overflow-hidden border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950";
 
 export const WORKSPACE_HAIRLINE = "border-zinc-200 dark:border-zinc-800";
 export const WORKSPACE_SPLIT_B = `border-b ${WORKSPACE_HAIRLINE}`;
@@ -23,6 +23,7 @@ export const WORKSPACE_AREA = {
     details: "growcast-area-details",
     live: "growcast-area-live",
     run: "growcast-area-run",
+    ai: "growcast-area-ai",
     pics: "growcast-area-pics",
     setup: "growcast-area-setup",
     socials: "growcast-area-socials",
@@ -42,17 +43,32 @@ export const WORKSPACE_VT = {
     side: "vt-side",
     mid: "vt-mid",
     flow: "vt-flow",
+    ai: "vt-ai",
     water: "vt-water",
     table: "vt-table",
     socials: "vt-socials",
 } as const;
 
-export function isWorkspacePath(pathname: string): boolean {
-    return pathname === "/" || pathname === "/energy";
+export function normalizeWorkspacePath(pathname: string): string {
+    const path = pathname.split(/[?#]/)[0] ?? "";
+    const trimmed = path.replace(/\/+$/, "");
+    return trimmed === "" ? "/" : trimmed;
 }
 
-export function isWorkspaceHandoff(from: string, to: string): boolean {
-    return isWorkspacePath(from) && isWorkspacePath(to) && from !== to;
+/**
+ * The workspace board hosts Dashboard ("/") and every plugin page that opted in
+ * with `layout: "workspace"` (or the host's legacy fallback). The core passes
+ * the opted-in hrefs down from the plugin registry; nothing here names a plugin.
+ */
+export function isWorkspacePath(pathname: string, workspaceHrefs: readonly string[] = []): boolean {
+    const path = normalizeWorkspacePath(pathname);
+    return path === "/" || workspaceHrefs.some((href) => normalizeWorkspacePath(href) === path);
+}
+
+export function isWorkspaceHandoff(from: string, to: string, workspaceHrefs: readonly string[] = []): boolean {
+    return isWorkspacePath(from, workspaceHrefs)
+        && isWorkspacePath(to, workspaceHrefs)
+        && normalizeWorkspacePath(from) !== normalizeWorkspacePath(to);
 }
 
 export function isPlainWorkspaceClick(event: {

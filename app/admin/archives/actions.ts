@@ -11,6 +11,7 @@ import {
     deleteArchivedGrow,
     isArchiveMediaKind,
     isValidArchiveId,
+    reopenArchivedGrow,
     updateArchivedGrow,
 } from "@/lib/archives";
 import {
@@ -126,5 +127,33 @@ export async function deleteArchiveAction(formData: FormData): Promise<void> {
         logAdminArchiveDeleted({archiveId});
         revalidateArchivePages(archiveId);
         redirect(withNotice("/admin/archives", "archive_deleted"));
+    });
+}
+
+export async function reopenArchiveAction(formData: FormData): Promise<AdminActionResult> {
+    return withNextRequestLogContext("/admin/archives", async () => {
+        await requireAdmin();
+
+        const archiveId = String(formData.get("archiveId") ?? "");
+        if (!isValidArchiveId(archiveId)) {
+            redirect(withNotice("/admin/archives", "archive_not_found"));
+        }
+
+        if (formData.get("confirmReopen") !== "on") {
+            return {notice: "archive_reopen_not_confirmed"};
+        }
+
+        const result = await reopenArchivedGrow(archiveId);
+        if (!result.ok) {
+            if (result.error === "not_found") {
+                redirect(withNotice("/admin/archives", "archive_not_found"));
+            }
+            return {notice: "archive_reopen_failed"};
+        }
+
+        revalidatePath("/");
+        revalidatePath("/overlay");
+        revalidateArchivePages(archiveId);
+        return {notice: "archive_reopened"};
     });
 }

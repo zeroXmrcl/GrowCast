@@ -1,7 +1,9 @@
 import {getAdminAuthStatus, hasPendingAdminChallenge, isAdminAuthenticated} from "@/lib/admin-auth";
+import {readCameraLook} from "@/lib/camera-look-store";
 import {getCurrentGrow} from "@/lib/db";
 import {cancelSecondFactorAction, loginAction, saveGrowAction, verifySecondFactorAction} from "@/app/admin/actions";
 import {AdminBandGroup} from "@/app/admin/admin-band";
+import {CameraLookPanel} from "@/app/admin/camera-look-panel";
 import {AdminSaveForm} from "@/app/admin/admin-save-form";
 import {AdminChrome, AdminSignOutButton, SETTINGS_SECTION_LINKS} from "@/app/admin/admin-chrome";
 import {AdminHashRedirect} from "@/app/admin/hash-redirect";
@@ -42,7 +44,7 @@ export default async function AdminPage({searchParams}: AdminPageProps) {
         );
     }
 
-    const grow = await getCurrentGrow();
+    const [grow, look] = await Promise.all([getCurrentGrow(), readCameraLook()]);
 
     return (
         <AdminChrome
@@ -56,6 +58,7 @@ export default async function AdminPage({searchParams}: AdminPageProps) {
                     <input type="hidden" name="growId" value={grow.id}/>
                     <GrowSettingsFields grow={grow}/>
                 </AdminSaveForm>
+                <CameraLookPanel look={look}/>
                 <MediaManager/>
             </AdminBandGroup>
         </AdminChrome>

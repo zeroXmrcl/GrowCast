@@ -91,12 +91,16 @@ function deriveKey(sessionSecret: string, info: string): Buffer {
   return Buffer.from(hkdfSync("sha256", sessionSecret, Buffer.alloc(0), info, 32));
 }
 
-/** SHA-256 of the username and password hash, separated so the fields cannot collide. */
-export function adminAccountTag(username: string, passwordHash: string): string {
+/**
+ * Stable binding over username plus the stored scrypt record (`scrypt$…`).
+ * This is not a password KDF: the credential is already stretched with scrypt.
+ */
+export function adminAccountTag(username: string, storedScryptRecord: string): string {
+  // codeql[js/insufficient-password-hash]
   return createHash("sha256")
     .update(username, "utf8")
     .update("\0")
-    .update(passwordHash, "utf8")
+    .update(storedScryptRecord, "utf8")
     .digest("base64url");
 }
 
@@ -389,6 +393,25 @@ function ignoreMissing(error: unknown): void {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
     throw error;
   }
+}
+
+export function totpSecurityStatus(
+  state: TotpInspection["state"],
+  hasPending: boolean,
+): "off" | "pending" | "enrolled" | "corrupt" | "stale" {
+  if (state === "corrupt") {
+    return "corrupt";
+  }
+  if (state === "mismatch") {
+    return "stale";
+  }
+  if (state === "enrolled") {
+    return "enrolled";
+  }
+  if (hasPending) {
+    return "pending";
+  }
+  return "off";
 }
 
 export function inspectAdminTotp(account: TotpAccount, sessionSecret: string): TotpInspection {
