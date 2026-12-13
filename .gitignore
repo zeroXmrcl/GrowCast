@@ -67,6 +67,8 @@ __pycache__/
 /plugins/**/host/dist/
 /plugins/**/__pycache__/
 .superpowers/
+docs/superpowers/
+todo.md
 .worktrees/
 .env.local.bak.*
 
