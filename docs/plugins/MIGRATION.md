@@ -242,6 +242,7 @@ Redirects (308). Hit each old URL and confirm the new location:
 | `/api/admin/camera-look` | `/api/plugins/v1/growcast.restream/x/camera-look` |
 | `/api/admin/music` | `/api/plugins/v1/growcast.restream/x/music` |
 | `/api/admin/program-alert` | `/api/plugins/v1/growcast.restream/x/program-alert` |
+| `/grows/2026-08-21-grow-starting-today` | `/grows/2026-04-23-cbd-fix-watermelon-candy` |
 
 Keep these as **dispatchers** (Twitch may not follow redirects): `/api/twitch/eventsub`, `/admin/stream/twitch-connect`, `/admin/stream/twitch-callback`.
 

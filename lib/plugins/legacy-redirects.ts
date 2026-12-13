@@ -4,7 +4,7 @@ export type LegacyRedirect = {
     permanent: true;
 };
 
-/** Old site, admin, and API paths. Listed in docs/plugins/MIGRATION.md. */
+/** Old site, admin, API, and archived-grow paths. Listed in docs/plugins/MIGRATION.md. */
 export const LEGACY_PERMANENT_REDIRECTS: LegacyRedirect[] = [
     {source: "/energy", destination: "/p/ggs/energy", permanent: true},
     {source: "/gallery", destination: "/p/timelapse/gallery", permanent: true},
@@ -29,6 +29,11 @@ export const LEGACY_PERMANENT_REDIRECTS: LegacyRedirect[] = [
     {source: "/api/overlay/program-alerts", destination: "/api/data/plugins/restream/program-alerts", permanent: true},
     {source: "/api/admin/music", destination: "/api/plugins/v1/growcast.restream/x/music", permanent: true},
     {source: "/api/admin/program-alert", destination: "/api/plugins/v1/growcast.restream/x/program-alert", permanent: true},
+    {
+        source: "/grows/2026-08-21-grow-starting-today",
+        destination: "/grows/2026-04-23-cbd-fix-watermelon-candy",
+        permanent: true,
+    },
 ];
 
 export const ADMIN_HASH_REDIRECTS: Record<string, string> = {
