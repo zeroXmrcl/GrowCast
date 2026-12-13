@@ -2,7 +2,7 @@
 
 Use this when the running container was patched in place and you need the same fix from a built image. Run it from a checkout of the commit you intend to boot. These commands do not tag, publish, or change repository visibility.
 
-The image build sets `BUILD_STANDALONE=1`. Standalone tracing keeps a trimmed `next` tree that is missing files plugin hosts `require()` at runtime (`next/navigation.js` → `./dist/client/components/navigation`, `next/server`, and others). The runner stage copies the complete `node_modules/next` from the builder, the same way it copies `sharp`.
+The image build sets `BUILD_STANDALONE=1`. Standalone tracing ships a trimmed `react`/`next` tree. Plugin hosts import `react/jsx-runtime`, `next/*`, `pino`, and other bare packages that Next resolves from `/app/node_modules`. `npm run build` stages the full packages into `.plugin-host-runtime/node_modules` (react, react-dom, next, scheduler, production dependencies, plus any other host externals) and the runner copies that tree.
 
 ## Build
 
@@ -21,17 +21,9 @@ docker build -t growcast:release-ready .
 
 If you use the second name, set `image: growcast:release-ready` on the `growcast` service for the recreate below, then put the compose image name back when you roll forward for real.
 
-## Verify Next entries inside the image
+## Verify host runtime packages inside the image
 
-```bash
-docker run --rm --entrypoint node growcast:release-ready -e '
-const specs = ["next/navigation", "next/server", "next/headers", "next/cache"];
-for (const spec of specs) {
-  require(spec);
-  console.log("ok", spec);
-}
-'
-```
+A plain `node -e require(...)` does not use Next's loader. Boot the real server (`docker run` with the image entrypoint) and confirm plugin hosts load. The packages staged at build time are listed in the builder at `.plugin-host-runtime/packages.json`.
 
 Use `0xmrcl/growcast:latest` instead of `growcast:release-ready` when you built with `docker compose build growcast`.
 
