@@ -1,5 +1,6 @@
 import {chmodSync, existsSync, mkdirSync, readdirSync, statSync} from "node:fs";
 import path from "node:path";
+import {nextCjsNamedExportsPlugin} from "./plugin-host-next-cjs.mjs";
 
 const pluginsDir = process.env.GROWCAST_PLUGINS_DIR?.trim()
     ? path.resolve(process.env.GROWCAST_PLUGINS_DIR)
@@ -49,15 +50,7 @@ for (const folder of folders) {
         alias: {
             "@": process.cwd(),
         },
-        plugins: [{
-            name: "next-esm-ext",
-            setup(pluginBuild) {
-                pluginBuild.onResolve({filter: /^next\//}, (args) => ({
-                    path: args.path.endsWith(".js") ? args.path : `${args.path}.js`,
-                    external: true,
-                }));
-            },
-        }],
+        plugins: [nextCjsNamedExportsPlugin(process.cwd())],
         banner: {
             js: 'import {createRequire as __gcCreateRequire} from "node:module"; const require = __gcCreateRequire(import.meta.url);',
         },
