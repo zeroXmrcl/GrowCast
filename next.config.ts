@@ -59,9 +59,19 @@ const nextConfig: NextConfig = {
         ],
     },
     experimental: {
-        // Non-media POSTs (login, mesh, server actions). Admin media is
-        // excluded from proxy.ts matcher and capped in the route.
-        proxyClientMaxBodySize: "1mb",
+        // Body clone limit for POSTs that pass through proxy.ts. proxy.ts
+        // rejects every POST above its own per-path cap (1 MiB by default,
+        // 100 MiB for /admin/archives) from Content-Length before the body is
+        // cloned, so the larger value here only applies to the archive upload.
+        // Admin media and music are excluded from the proxy matcher and capped
+        // in their routes.
+        proxyClientMaxBodySize: "100mb",
+        // Same ceiling for server action bodies (the archive form posts its
+        // harvest photos through one). The proxy cap above still limits every
+        // other path to 1 MiB.
+        serverActions: {
+            bodySizeLimit: "100mb",
+        },
     },
     async headers() {
         return [
