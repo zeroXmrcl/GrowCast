@@ -3,7 +3,7 @@ import {findDiscoveredPlugin} from "@/lib/plugins/discovery";
 import {loadHostModule} from "@/lib/plugins/first-party";
 import {ingestPluginPayload} from "@/lib/plugins/ingest";
 import {getRegistryRecord, pluginExecutionError, pluginMayExecute} from "@/lib/plugins/registry";
-import {requireMeshAuthThrottled} from "@/lib/mesh-throttle";
+import {requireMeshOrPluginAuthThrottled} from "@/lib/mesh-throttle";
 import {logMeshPluginUnknown} from "@/lib/logging/security-events";
 
 function noStoreJson(body: unknown, status = 200): Response {
@@ -19,7 +19,7 @@ export async function meshPluginGetResponse(
     request: Request,
     pluginId: string,
 ): Promise<Response> {
-    const auth = requireMeshAuthThrottled(request);
+    const auth = await requireMeshOrPluginAuthThrottled(request, pluginId);
     if (auth) {
         return auth;
     }
@@ -57,7 +57,7 @@ export async function meshPluginStatePostResponse(
     request: Request,
     pluginId: string,
 ): Promise<Response> {
-    const auth = requireMeshAuthThrottled(request);
+    const auth = await requireMeshOrPluginAuthThrottled(request, pluginId);
     if (auth) {
         return auth;
     }
