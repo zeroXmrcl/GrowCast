@@ -9,6 +9,14 @@ export const MEDIA_MAX_BODY_BYTES = 40 * 1024 * 1024;
 /** Admin music POST may include a batch of tracks (up to 30 files, 20 MiB each) plus multipart overhead. Cap matches typical Cloudflare request size. */
 export const MUSIC_MAX_BODY_BYTES = 100 * 1024 * 1024;
 
+/**
+ * Admin archive POST (complete-grow server action) may carry up to 16 harvest
+ * photos. The cap matches Cloudflare's request size limit; the action still
+ * enforces the per-file limit.
+ */
+export const ARCHIVE_MAX_BODY_BYTES = 100 * 1024 * 1024;
+
+const ARCHIVE_PATH = "/admin/archives";
 const MEDIA_PATH = "/api/admin/media";
 const MUSIC_PATH = "/api/admin/music";
 
@@ -29,6 +37,9 @@ export function maxBodyBytesFor(method: string, pathname: string): number {
         const path = normalizePathname(pathname);
         if (path === MEDIA_PATH) {
             return MEDIA_MAX_BODY_BYTES;
+        }
+        if (path === ARCHIVE_PATH) {
+            return ARCHIVE_MAX_BODY_BYTES;
         }
         if (path === MUSIC_PATH || (path.startsWith("/api/plugins/v1/") && path.endsWith("/x/music"))) {
             return MUSIC_MAX_BODY_BYTES;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 import {
+    ARCHIVE_MAX_BODY_BYTES,
     DEFAULT_MAX_BODY_BYTES,
     MEDIA_MAX_BODY_BYTES,
     MUSIC_MAX_BODY_BYTES,
@@ -29,6 +30,26 @@ describe("maxBodyBytesFor", () => {
         assert.equal(maxBodyBytesFor("POST", "/api/admin/music"), MUSIC_MAX_BODY_BYTES);
         assert.equal(maxBodyBytesFor("POST", "/api/admin/music/"), MUSIC_MAX_BODY_BYTES);
         assert.equal(maxBodyBytesFor("GET", "/api/admin/music"), DEFAULT_MAX_BODY_BYTES);
+    });
+});
+
+describe("archive upload cap", () => {
+    it("allows the 100 MiB cap only on POST /admin/archives", () => {
+        assert.equal(ARCHIVE_MAX_BODY_BYTES, 100 * 1024 * 1024);
+        assert.equal(maxBodyBytesFor("POST", "/admin/archives"), ARCHIVE_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("POST", "/admin/archives/"), ARCHIVE_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("GET", "/admin/archives"), DEFAULT_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("PUT", "/admin/archives"), DEFAULT_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("POST", "/admin/archives/2026-12-14-x"), DEFAULT_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("POST", "/admin"), DEFAULT_MAX_BODY_BYTES);
+        assert.equal(maxBodyBytesFor("POST", "/api/admin/login"), DEFAULT_MAX_BODY_BYTES);
+    });
+
+    it("accepts a multi-megabyte photo upload and still rejects bodies over the cap", () => {
+        const cap = maxBodyBytesFor("POST", "/admin/archives");
+        assert.equal(contentLengthExceedsCap(String(3 * 1024 * 1024), cap), false);
+        assert.equal(contentLengthExceedsCap(String(ARCHIVE_MAX_BODY_BYTES + 1), cap), true);
+        assert.equal(contentLengthExceedsCap(null, cap), true);
     });
 });
 
@@ -63,10 +84,11 @@ describe("contentLengthExceedsCap", () => {
 });
 
 describe("next proxy body clone vs media route", () => {
-    it("keeps the global clone at 1mb and excludes admin media from the proxy matcher", () => {
+    it("sizes the clone and server action limits for the archive upload and excludes admin media from the proxy matcher", () => {
         const nextConfig = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
         const proxy = readFileSync(new URL("../proxy.ts", import.meta.url), "utf8");
-        assert.match(nextConfig, /proxyClientMaxBodySize:\s*"1mb"/);
+        assert.match(nextConfig, /proxyClientMaxBodySize:\s*"100mb"/);
+        assert.match(nextConfig, /bodySizeLimit:\s*"100mb"/);
         assert.match(proxy, /api\/admin\/media/);
         assert.match(proxy, /api\/admin\/music/);
         assert.match(proxy, /isBodyMethod/);
