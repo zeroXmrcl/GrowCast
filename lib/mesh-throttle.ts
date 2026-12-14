@@ -1,4 +1,5 @@
-import {requireMeshAuth} from "@/lib/mesh-auth";
+import {getBearerToken, requireMeshAuth} from "@/lib/mesh-auth";
+import {isPluginTokenAuthorized} from "@/lib/plugins/tokens";
 import {clientIdentityKey} from "@/lib/request-trust";
 
 export const MESH_AUTH_MAX_FAILURES = 8;
@@ -65,6 +66,23 @@ export function requireMeshAuthThrottled(request: Request): Response | null {
     return null;
 }
 
+/**
+ * Mesh auth for one plugin. Accepts that plugin's own Bearer token (the one
+ * GrowCast injects into its container) or the global mesh token, so a plugin
+ * can reach its legacy /api/mesh endpoints with the credential it was given.
+ * A plugin token only opens the endpoints of its own plugin id.
+ */
+export async function requireMeshOrPluginAuthThrottled(
+    request: Request,
+    pluginId: string,
+): Promise<Response | null> {
+    const provided = getBearerToken(request);
+    if (provided && (await isPluginTokenAuthorized(pluginId, provided))) {
+        clearMeshAuthFailures(meshClientKey(request));
+        return null;
+    }
+    return requireMeshAuthThrottled(request);
+}
 export function _resetMeshAuthThrottleForTests(): void {
     failures.clear();
 }
