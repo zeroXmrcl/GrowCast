@@ -1,5 +1,4 @@
 import {isAdminAuthenticated} from "@/lib/admin-auth";
-import {getBearerToken} from "@/lib/mesh-auth";
 import {isSameOriginRequest} from "@/lib/same-origin";
 import {readPluginConfig, readPluginConfigForBackend, stripSecrets, writePluginConfig} from "@/lib/plugins/config";
 import {findDiscoveredPlugin, resolveDiscoveredPluginId} from "@/lib/plugins/discovery";
@@ -157,7 +156,7 @@ export async function pluginProxyResponse(
     isAdmin: () => Promise<boolean> = isAdminAuthenticated,
 ): Promise<Response> {
     const mutating = request.method !== "GET" && request.method !== "HEAD";
-    if (mutating && !getBearerToken(request) && !isSameOriginRequest(request)) {
+    if (mutating && !isSameOriginRequest(request)) {
         return noStoreJson({error: "Forbidden"}, 403);
     }
     if (!(await isAdmin())) {

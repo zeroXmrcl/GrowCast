@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
-import {pluginProxyResponse} from "../lib/plugins/http.ts";
+import {pluginHeartbeatPostResponse, pluginIngestPostResponse, pluginProxyResponse} from "../lib/plugins/http.ts";
+import {enablePlugin} from "../lib/plugins/registry.ts";
+import {readPluginToken} from "../lib/plugins/tokens.ts";
+import {SAMPLE_MANIFEST, withPluginHarness} from "./plugins/helpers.ts";
 
 describe("plugin admin POST origin check", () => {
     it("rejects a cross-origin admin POST", async () => {
@@ -46,16 +49,48 @@ describe("plugin admin POST origin check", () => {
         assert.notEqual(response.status, 403);
     });
 
-    it("lets a plugin token POST continue without browser origin headers", async () => {
+    it("lets a plugin token ingest and heartbeat POST continue without browser origin headers", async () => {
+        await withPluginHarness(async ({writePlugin}) => {
+            await writePlugin("example", SAMPLE_MANIFEST);
+            await enablePlugin("community.example");
+            const token = await readPluginToken("community.example");
+            assert.ok(token);
+            const ingest = await pluginIngestPostResponse(
+                new Request("http://growcast.local/api/plugins/v1/community.example/ingest", {
+                    method: "POST",
+                    headers: {"content-type": "application/json", authorization: `Bearer ${token}`},
+                    body: JSON.stringify({
+                        apiVersion: 1,
+                        observedAt: "2026-11-17T09:59:50.000Z",
+                        metrics: {"battery.soc": {value: 12}},
+                    }),
+                }),
+                "community.example",
+            );
+            assert.equal(ingest.status, 204);
+            const beat = await pluginHeartbeatPostResponse(
+                new Request("http://growcast.local/api/plugins/v1/community.example/heartbeat", {
+                    method: "POST",
+                    headers: {"content-type": "application/json", authorization: `Bearer ${token}`},
+                    body: JSON.stringify({ok: true, status: "polling"}),
+                }),
+                "community.example",
+            );
+            assert.equal(beat.status, 204);
+        });
+    });
+
+    it("rejects a cross-origin admin POST that also sends a Bearer header", async () => {
         const request = new Request("https://grow.0xmarcel.com/api/plugins/v1/growcast.solar/x/config", {
             method: "POST",
             headers: {
+                origin: "https://evil.example",
                 authorization: "Bearer plugin-token",
                 "content-type": "application/json",
             },
             body: "{}",
         });
         const response = await pluginProxyResponse(request, "growcast.solar", "config", async () => true);
-        assert.notEqual(response.status, 403);
+        assert.equal(response.status, 403);
     });
 });

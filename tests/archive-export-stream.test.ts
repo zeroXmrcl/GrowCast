@@ -63,6 +63,45 @@ async function exportParams(archiveId: string) {
 }
 
 describe("archive zip export stream", {concurrency: 1}, () => {
+    it("streams a zip larger than one read chunk without changing file bytes", async () => {
+        await withTempDataDir(async (dir) => {
+            const archiveId = "2026-04-20-zip-chunks";
+            const payload = Buffer.alloc(200_000, 0x5a);
+            await writeArchive(dir, archiveId, {"snapshots/hero.jpg": payload});
+            const response = await GET(
+                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                await exportParams(archiveId),
+            );
+            assert.equal(response.status, 200);
+            const reader = response.body?.getReader();
+            assert.ok(reader);
+            const held: Uint8Array[] = [];
+            for (;;) {
+                const {done, value} = await reader.read();
+                if (done) {
+                    break;
+                }
+                held.push(value);
+            }
+            const zipPath = path.join(dir, "chunks.zip");
+            await writeFile(zipPath, Buffer.concat(held.map((chunk) => Buffer.from(chunk))));
+            const unzip = spawnSync("unzip", ["-t", zipPath], {encoding: "utf8"});
+            assert.equal(unzip.status, 0, unzip.stderr || unzip.stdout);
+            const py = spawnSync(
+                "python3",
+                [
+                    "-c",
+                    "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\ndata=z.read(sys.argv[2])\nprint(len(data), data[:1].hex(), data[-1:].hex(), data.count(bytes([0x5a])))",
+                    zipPath,
+                    `${archiveId}/snapshots/hero.jpg`,
+                ],
+                {encoding: "utf8"},
+            );
+            assert.equal(py.status, 0, py.stderr);
+            assert.equal(py.stdout.trim(), "200000 5a 5a 200000");
+        });
+    });
+
     it("builds a zip that unzip and zipfile can open with the same names and contents", async () => {
         await withTempDataDir(async (dir) => {
             const archiveId = "2026-04-20-zip-stream";
@@ -163,6 +202,15 @@ describe("archive zip export stream", {concurrency: 1}, () => {
                 await exportParams(archiveId),
             );
             assert.equal(first.status, 200);
+            const held = await GET(
+                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                await exportParams(archiveId),
+            );
+            try {
+                assert.equal(held.status, 429);
+            } finally {
+                await held.body?.cancel();
+            }
             abort.abort();
             await first.body?.cancel();
             const second = await GET(
@@ -186,6 +234,15 @@ describe("archive zip export stream", {concurrency: 1}, () => {
                     await exportParams(archiveId),
                 );
                 assert.equal(first.status, 200);
+                const held = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                try {
+                    assert.equal(held.status, 429);
+                } finally {
+                    await held.body?.cancel();
+                }
                 await new Promise((resolve) => setTimeout(resolve, 80));
                 const second = await GET(
                     new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),

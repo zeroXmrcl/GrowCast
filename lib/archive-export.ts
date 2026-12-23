@@ -193,7 +193,7 @@ async function* readArchiveFileChunks(
             if (size > expectedSize) {
                 throw new Error("archive file changed");
             }
-            yield buf.subarray(0, bytesRead);
+            yield Buffer.from(buf.subarray(0, bytesRead));
         }
         if (size !== expectedSize) {
             throw new Error("archive file changed");
