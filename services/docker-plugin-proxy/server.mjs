@@ -5,6 +5,7 @@ import {pathToFileURL} from "node:url";
 import {
     authorizeDockerRequest,
     authorizeProxyRequest,
+    parseQuery,
     parseStrictJson,
     planPrivilegeDrop,
     proxyAuthConfig,
@@ -124,22 +125,28 @@ export async function evaluateProxyRequest({method, url, headers, body, env, ins
         parsed = decoded.value;
     }
     const target = new URL(url || "/", "http://docker-plugin-proxy");
+    const parsedQuery = parseQuery(target.search);
+    if (!parsedQuery.ok) {
+        return {allow: false, status: 400, message: parsedQuery.reason};
+    }
     const decision = await authorizeDockerRequest(
         {
             method: method || "GET",
             pathname: target.pathname,
-            search: target.search,
+            search: parsedQuery.search,
+            queryResult: parsedQuery,
             body: parsed,
         },
         {inspect, env},
     );
     if (!decision.allow) {
-        return {allow: false, status: decision.status === 404 ? 404 : 403, message: decision.reason ?? "forbidden"};
+        const status = decision.status === 404 || decision.status === 400 ? decision.status : 403;
+        return {allow: false, status, message: decision.reason ?? "forbidden"};
     }
     const upstreamBody = decision.upstreamBody !== undefined
         ? Buffer.from(JSON.stringify(decision.upstreamBody))
         : (raw.length > 0 ? raw : undefined);
-    return {allow: true, decision, upstreamBody, url: target};
+    return {allow: true, decision, upstreamBody, url: target, search: parsedQuery.search, query: parsedQuery.value};
 }
 
 const server = http.createServer(async (req, res) => {
@@ -167,12 +174,12 @@ const server = http.createServer(async (req, res) => {
             json(res, evaluated.status, {message: evaluated.message ?? "forbidden"});
             return;
         }
-        let pathWithQuery = url.pathname + url.search;
+        let pathWithQuery = url.pathname + (evaluated.search ?? "");
         if (evaluated.decision.forceLabelFilter) {
-            const params = new URLSearchParams(url.search.startsWith("?") ? url.search.slice(1) : url.search);
+            const params = new URLSearchParams((evaluated.search ?? "").startsWith("?") ? evaluated.search.slice(1) : (evaluated.search ?? ""));
             let filters = {};
             try {
-                filters = JSON.parse(params.get("filters") || "{}");
+                filters = JSON.parse(evaluated.query?.filters || "{}");
             } catch {
                 filters = {};
             }

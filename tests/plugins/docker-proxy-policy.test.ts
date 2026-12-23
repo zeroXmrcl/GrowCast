@@ -324,6 +324,42 @@ describe("docker plugin proxy auth and bind", () => {
         assert.equal(bypass.upstreamBody, undefined);
     });
 
+    it("refuses a repeated query parameter", async () => {
+        const headers = {authorization: "Bearer proxy-token-value"};
+        const body = JSON.stringify(safeCreate());
+        for (const url of [
+            "/containers/create?name=plugin-growcast-ggs&name=plugin-growcast-ggs",
+            "/containers/create?name=plugin-growcast-ggs&Name=plugin-growcast-ggs",
+            "/containers/create?name=plugin-growcast-ggs&n%61me=plugin-growcast-ggs",
+            "/containers/create?%6Eame=plugin-growcast-ggs&name=plugin-growcast-ggs",
+            "/containers/json?filters=%7B%7D&Filters=%7B%7D",
+        ]) {
+            const result = await evaluateProxyRequest({
+                method: url.startsWith("/containers/json") ? "GET" : "POST",
+                url,
+                headers,
+                body: url.startsWith("/containers/json") ? "" : body,
+                env: tokenEnv,
+                inspect: async () => pluginInspect,
+            });
+            assert.equal(result.allow, false, url);
+            assert.equal(result.status, 400, url);
+        }
+        const allowed = await evaluateProxyRequest({
+            method: "POST",
+            url: "/containers/create?name=plugin-growcast-ggs",
+            headers,
+            body,
+            env: tokenEnv,
+            inspect: async () => pluginInspect,
+        });
+        assert.equal(allowed.allow, true);
+        assert.equal(allowed.search, "?name=plugin-growcast-ggs");
+        const server = readFileSync(path.join(process.cwd(), "services/docker-plugin-proxy/server.mjs"), "utf8");
+        assert.match(server, /evaluated\.search/);
+        assert.doesNotMatch(server, /url\.pathname \+ url\.search/);
+    });
+
     it("returns 404 for a container that does not exist yet", async () => {
         const tokenEnv = {...env, GROWCAST_DOCKER_PROXY_TOKEN: "proxy-token-value"};
         const missingInspect = async () => {

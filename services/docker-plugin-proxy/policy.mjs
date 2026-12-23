@@ -87,12 +87,41 @@ export function stripEngineVersion(pathname) {
 }
 
 export function parseQuery(search) {
-    const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+    const raw = typeof search === "string" && search.startsWith("?") ? search.slice(1) : (search ?? "");
+    const pairs = [];
+    const seen = new Set();
+    if (raw) {
+        for (const part of String(raw).split("&")) {
+            if (!part) {
+                continue;
+            }
+            const eq = part.indexOf("=");
+            const rawKey = eq === -1 ? part : part.slice(0, eq);
+            const rawValue = eq === -1 ? "" : part.slice(eq + 1);
+            let key;
+            let value;
+            try {
+                key = decodeURIComponent(rawKey.replace(/\+/g, " "));
+                value = decodeURIComponent(rawValue.replace(/\+/g, " "));
+            } catch {
+                return {ok: false, reason: "invalid query parameter", status: 400};
+            }
+            const folded = key.toLowerCase();
+            if (seen.has(folded)) {
+                return {ok: false, reason: "repeated query parameter", status: 400};
+            }
+            seen.add(folded);
+            pairs.push([key, value]);
+        }
+    }
+    const params = new URLSearchParams();
     const out = {};
-    for (const [key, value] of params.entries()) {
+    for (const [key, value] of pairs) {
+        params.append(key, value);
         out[key] = value;
     }
-    return out;
+    const encoded = params.toString();
+    return {ok: true, value: out, search: encoded ? `?${encoded}` : ""};
 }
 
 export function defaultImageAllowlist(env = process.env) {
@@ -754,8 +783,11 @@ export async function authorizeDockerRequest(request, ctx = {}) {
     const env = ctx.env ?? process.env;
     const method = request.method.toUpperCase();
     const pathname = stripEngineVersion(request.pathname);
-    const search = request.search ?? "";
-    const query = parseQuery(search);
+    const parsedQuery = request.queryResult ?? parseQuery(request.search ?? "");
+    if (!parsedQuery.ok) {
+        return {allow: false, reason: parsedQuery.reason, status: 400};
+    }
+    const query = parsedQuery.value;
 
     if (method === "GET" && (pathname === "/_ping" || pathname === "/version")) {
         return allow("ping");
