@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
-import {pluginLiveSseResponse} from "../lib/plugins/sse.ts";
+import {
+    _resetPluginLiveSseLimitsForTests,
+    pluginLiveSseOpenCount,
+    pluginLiveSseResponse,
+} from "../lib/plugins/sse.ts";
 
 async function withSseEnv<T>(
     env: Record<string, string | undefined>,
@@ -116,6 +120,33 @@ describe("plugin live connection limits", {concurrency: 1}, () => {
                 assert.equal(blocked.status, 503);
             } finally {
                 await Promise.all(opened.map((response) => response.body?.cancel()));
+            }
+        });
+    });
+
+    it("does not keep a slot for an already aborted live connection", async () => {
+        await withSseEnv({
+            GROWCAST_SSE_MAX_CONNECTIONS: "1",
+            GROWCAST_TRUST_PROXY: undefined,
+        }, async () => {
+            _resetPluginLiveSseLimitsForTests();
+            const abort = new AbortController();
+            abort.abort();
+            const aborted = pluginLiveSseResponse(
+                "growcast.solar",
+                new Request("http://127.0.0.1/stream", {signal: abort.signal}),
+            );
+            try {
+                assert.equal(pluginLiveSseOpenCount(), 0);
+                const next = pluginLiveSseResponse("growcast.solar");
+                try {
+                    assert.equal(next.status, 200);
+                } finally {
+                    await next.body?.cancel();
+                }
+            } finally {
+                await aborted.body?.cancel();
+                _resetPluginLiveSseLimitsForTests();
             }
         });
     });

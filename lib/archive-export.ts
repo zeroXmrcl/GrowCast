@@ -3,6 +3,7 @@ import {lstat, open, readdir, stat} from "node:fs/promises";
 import path from "node:path";
 import {crc32} from "node:zlib";
 import {archivesDir, getArchivedGrow, isValidArchiveId} from "@/lib/archives";
+import {extractClientIp} from "@/lib/request-trust";
 import {
     zipStoreCentralHeader,
     zipStoreDosDateTime,
@@ -13,13 +14,16 @@ import {
 
 const SKIP_DIR_PREFIX = ".";
 const READ_CHUNK_BYTES = 64 * 1024;
-const DEFAULT_EXPORT_CONCURRENCY = 1;
+const DEFAULT_EXPORT_CONCURRENCY = 3;
 const DEFAULT_EXPORT_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_EXPORT_IDLE_MS = 30_000;
 const EXPORT_RETRY_AFTER_SECONDS = 5;
+const EXPORT_MAX_PER_IP = 1;
 
 const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 let activeExports = 0;
+const activeByIp = new Map<string, number>();
 
 function readPositiveInt(raw: string | undefined, fallback: number): number {
     if (raw == null || raw.trim() === "") {
@@ -40,22 +44,45 @@ export function archiveExportTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
     return readPositiveInt(env.GROWCAST_ARCHIVE_EXPORT_TIMEOUT_MS, DEFAULT_EXPORT_TIMEOUT_MS);
 }
 
+export function archiveExportIdleMs(env: NodeJS.ProcessEnv = process.env): number {
+    return readPositiveInt(env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS, DEFAULT_EXPORT_IDLE_MS);
+}
+
 export function archiveExportRetryAfterSeconds(): number {
     return EXPORT_RETRY_AFTER_SECONDS;
 }
 
-export function tryAcquireArchiveExport(env: NodeJS.ProcessEnv = process.env): boolean {
+export function tryAcquireArchiveExport(
+    request?: Request,
+    env: NodeJS.ProcessEnv = process.env,
+): {ok: true; ip?: string} | {ok: false} {
     if (activeExports >= archiveExportConcurrency(env)) {
-        return false;
+        return {ok: false};
+    }
+    const ip = request ? extractClientIp(request.headers, env) : undefined;
+    if (ip && (activeByIp.get(ip) ?? 0) >= EXPORT_MAX_PER_IP) {
+        return {ok: false};
     }
     activeExports += 1;
-    return true;
+    if (ip) {
+        activeByIp.set(ip, (activeByIp.get(ip) ?? 0) + 1);
+    }
+    return {ok: true, ip};
 }
 
-export function releaseArchiveExport(): void {
+export function releaseArchiveExport(ip?: string): void {
     if (activeExports > 0) {
         activeExports -= 1;
     }
+    if (!ip) {
+        return;
+    }
+    const current = activeByIp.get(ip) ?? 0;
+    if (current <= 1) {
+        activeByIp.delete(ip);
+        return;
+    }
+    activeByIp.set(ip, current - 1);
 }
 
 export function activeArchiveExportCount(): number {
@@ -64,6 +91,7 @@ export function activeArchiveExportCount(): number {
 
 export function _resetArchiveExportGateForTests(): void {
     activeExports = 0;
+    activeByIp.clear();
 }
 
 function isNotFound(error: unknown): boolean {

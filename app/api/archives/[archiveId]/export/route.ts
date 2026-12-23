@@ -1,4 +1,5 @@
 import {
+    archiveExportIdleMs,
     archiveExportRetryAfterSeconds,
     archiveExportTimeoutMs,
     openArchivedGrowZipStream,
@@ -25,20 +26,31 @@ function attachExportLifecycle(
     source: ReadableStream<Uint8Array>,
     request: Request,
     timeoutMs: number,
+    idleMs: number,
+    ip?: string,
 ): ReadableStream<Uint8Array> {
     const reader = source.getReader();
     let released = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
         if (released) {
             return;
         }
         released = true;
         clearTimeout(timer);
-        releaseArchiveExport();
+        clearTimeout(idleTimer);
+        releaseArchiveExport(ip);
+    };
+    const armIdle = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+            void reader.cancel("idle").finally(finish);
+        }, idleMs);
     };
     const timer = setTimeout(() => {
         void reader.cancel("timeout").finally(finish);
     }, timeoutMs);
+    armIdle();
     const onAbort = () => {
         void reader.cancel("aborted").finally(finish);
     };
@@ -49,6 +61,7 @@ function attachExportLifecycle(
     }
     return new ReadableStream<Uint8Array>({
         async pull(controller) {
+            clearTimeout(idleTimer);
             try {
                 const {done, value} = await reader.read();
                 if (done) {
@@ -57,6 +70,7 @@ function attachExportLifecycle(
                     return;
                 }
                 controller.enqueue(value);
+                armIdle();
             } catch (error) {
                 finish();
                 controller.error(error);
@@ -85,7 +99,8 @@ export async function GET(
         if (!(await getArchivedGrow(archiveId))) {
             return new Response("Not found", {status: 404, headers: {"Cache-Control": "no-store"}});
         }
-        if (!tryAcquireArchiveExport()) {
+        const slot = tryAcquireArchiveExport(request);
+        if (!slot.ok) {
             return busyResponse();
         }
         let handedOff = false;
@@ -97,7 +112,13 @@ export async function GET(
                     headers: {"Cache-Control": "no-store"},
                 });
             }
-            const stream = attachExportLifecycle(result.stream, request, archiveExportTimeoutMs());
+            const stream = attachExportLifecycle(
+                result.stream,
+                request,
+                archiveExportTimeoutMs(),
+                archiveExportIdleMs(),
+                slot.ip,
+            );
             handedOff = true;
             return new Response(stream, {
                 status: 200,
@@ -109,7 +130,7 @@ export async function GET(
             });
         } finally {
             if (!handedOff) {
-                releaseArchiveExport();
+                releaseArchiveExport(slot.ip);
             }
         }
     });

@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import {describe, it} from "node:test";
 import {GET} from "../app/api/archives/[archiveId]/export/route.ts";
-import {exportArchivedGrowZip} from "../lib/archive-export.ts";
+import {
+    _resetArchiveExportGateForTests,
+    activeArchiveExportCount,
+    exportArchivedGrowZip,
+} from "../lib/archive-export.ts";
 
 async function withTempDataDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
     const dir = await mkdtemp(path.join(os.tmpdir(), "growcast-archive-export-"));
@@ -166,28 +170,29 @@ describe("archive zip export stream", {concurrency: 1}, () => {
         });
     });
 
-    it("allows one export at a time by default and returns 429 with Retry-After", async () => {
+    it("allows three exports at a time by default and returns 429 with Retry-After", async () => {
         await withTempDataDir(async (dir) => {
             const archiveId = "2026-04-20-zip-limit";
             await writeArchive(dir, archiveId, {"a.txt": "a"});
-            const first = await GET(
-                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
-                await exportParams(archiveId),
-            );
+            const opened: Response[] = [];
             try {
-                assert.equal(first.status, 200);
+                for (let index = 0; index < 3; index += 1) {
+                    const response = await GET(
+                        new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                        await exportParams(archiveId),
+                    );
+                    opened.push(response);
+                    assert.equal(response.status, 200);
+                }
                 const busy = await GET(
                     new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
                     await exportParams(archiveId),
                 );
-                try {
-                    assert.equal(busy.status, 429);
-                    assert.equal(busy.headers.get("retry-after"), "5");
-                } finally {
-                    await busy.body?.cancel();
-                }
+                opened.push(busy);
+                assert.equal(busy.status, 429);
+                assert.equal(busy.headers.get("retry-after"), "5");
             } finally {
-                await first.body?.cancel();
+                await Promise.all(opened.map((response) => response.body?.cancel()));
             }
         });
     });
@@ -196,29 +201,39 @@ describe("archive zip export stream", {concurrency: 1}, () => {
         await withTempDataDir(async (dir) => {
             const archiveId = "2026-04-20-zip-abort";
             await writeArchive(dir, archiveId, {"a.txt": "a"});
+            const previousConcurrency = process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+            process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = "1";
             const abort = new AbortController();
-            const first = await GET(
-                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {signal: abort.signal}),
-                await exportParams(archiveId),
-            );
-            assert.equal(first.status, 200);
-            const held = await GET(
-                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
-                await exportParams(archiveId),
-            );
             try {
-                assert.equal(held.status, 429);
+                const first = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {signal: abort.signal}),
+                    await exportParams(archiveId),
+                );
+                assert.equal(first.status, 200);
+                const held = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                try {
+                    assert.equal(held.status, 429);
+                } finally {
+                    await held.body?.cancel();
+                }
+                abort.abort();
+                await first.body?.cancel();
+                const second = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                assert.equal(second.status, 200);
+                await second.body?.cancel();
             } finally {
-                await held.body?.cancel();
+                if (previousConcurrency === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = previousConcurrency;
+                }
             }
-            abort.abort();
-            await first.body?.cancel();
-            const second = await GET(
-                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
-                await exportParams(archiveId),
-            );
-            assert.equal(second.status, 200);
-            await second.body?.cancel();
         });
     });
 
@@ -227,7 +242,9 @@ describe("archive zip export stream", {concurrency: 1}, () => {
             const archiveId = "2026-04-20-zip-slow";
             await writeArchive(dir, archiveId, {"a.txt": "a"});
             const previous = process.env.GROWCAST_ARCHIVE_EXPORT_TIMEOUT_MS;
+            const previousConcurrency = process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
             process.env.GROWCAST_ARCHIVE_EXPORT_TIMEOUT_MS = "40";
+            process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = "1";
             try {
                 const first = await GET(
                     new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
@@ -257,7 +274,177 @@ describe("archive zip export stream", {concurrency: 1}, () => {
                 } else {
                     process.env.GROWCAST_ARCHIVE_EXPORT_TIMEOUT_MS = previous;
                 }
+                if (previousConcurrency === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = previousConcurrency;
+                }
             }
+        });
+    });
+
+    it("releases an export slot when the client stops reading", async () => {
+        await withTempDataDir(async (dir) => {
+            const archiveId = "2026-04-20-zip-idle";
+            await writeArchive(dir, archiveId, {"a.txt": "a", "b.txt": Buffer.alloc(80_000, 0x62)});
+            const previousIdle = process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS;
+            const previousConcurrency = process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+            process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS = "60";
+            process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = "1";
+            _resetArchiveExportGateForTests();
+            const opened: Response[] = [];
+            try {
+                const first = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                opened.push(first);
+                assert.equal(first.status, 200);
+                const held = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                opened.push(held);
+                assert.equal(held.status, 429);
+                await new Promise((resolve) => setTimeout(resolve, 150));
+                const second = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                opened.push(second);
+                assert.equal(second.status, 200);
+            } finally {
+                await Promise.all(opened.map((response) => response.body?.cancel()));
+                if (previousIdle === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS = previousIdle;
+                }
+                if (previousConcurrency === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = previousConcurrency;
+                }
+                _resetArchiveExportGateForTests();
+            }
+        });
+    });
+
+    it("lets a slow export client finish", async () => {
+        await withTempDataDir(async (dir) => {
+            const archiveId = "2026-04-20-zip-slow-read";
+            await writeArchive(dir, archiveId, {"payload.bin": Buffer.alloc(180_000, 0x63)});
+            const previousIdle = process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS;
+            process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS = "80";
+            _resetArchiveExportGateForTests();
+            try {
+                const response = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                    await exportParams(archiveId),
+                );
+                assert.equal(response.status, 200);
+                const reader = response.body?.getReader();
+                assert.ok(reader);
+                const held: Uint8Array[] = [];
+                const started = Date.now();
+                for (;;) {
+                    const {done, value} = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    held.push(value);
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                }
+                assert.ok(Date.now() - started > 80);
+                assert.ok(held.length > 1);
+                const zipPath = path.join(dir, "slow-read.zip");
+                await writeFile(zipPath, Buffer.concat(held.map((chunk) => Buffer.from(chunk))));
+                const unzip = spawnSync("unzip", ["-t", zipPath], {encoding: "utf8"});
+                assert.equal(unzip.status, 0, unzip.stderr || unzip.stdout);
+            } finally {
+                if (previousIdle === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_IDLE_MS = previousIdle;
+                }
+                _resetArchiveExportGateForTests();
+            }
+        });
+    });
+
+    it("allows exports from different client addresses at the same time", async () => {
+        await withTempDataDir(async (dir) => {
+            const archiveId = "2026-04-20-zip-ip";
+            await writeArchive(dir, archiveId, {"a.txt": "a"});
+            const previousTrust = process.env.GROWCAST_TRUST_PROXY;
+            const previousConcurrency = process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+            process.env.GROWCAST_TRUST_PROXY = "1";
+            delete process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+            _resetArchiveExportGateForTests();
+            const opened: Response[] = [];
+            try {
+                const first = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {
+                        headers: {"cf-connecting-ip": "203.0.113.10"},
+                    }),
+                    await exportParams(archiveId),
+                );
+                opened.push(first);
+                const other = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {
+                        headers: {"cf-connecting-ip": "203.0.113.11"},
+                    }),
+                    await exportParams(archiveId),
+                );
+                opened.push(other);
+                assert.equal(first.status, 200);
+                assert.equal(other.status, 200);
+                const again = await GET(
+                    new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {
+                        headers: {"cf-connecting-ip": "203.0.113.10"},
+                    }),
+                    await exportParams(archiveId),
+                );
+                opened.push(again);
+                assert.equal(again.status, 429);
+                assert.equal(again.headers.get("retry-after"), "5");
+            } finally {
+                await Promise.all(opened.map((response) => response.body?.cancel()));
+                if (previousTrust === undefined) {
+                    delete process.env.GROWCAST_TRUST_PROXY;
+                } else {
+                    process.env.GROWCAST_TRUST_PROXY = previousTrust;
+                }
+                if (previousConcurrency === undefined) {
+                    delete process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY;
+                } else {
+                    process.env.GROWCAST_ARCHIVE_EXPORT_CONCURRENCY = previousConcurrency;
+                }
+                _resetArchiveExportGateForTests();
+            }
+        });
+    });
+
+    it("does not keep an export slot for an already aborted request", async () => {
+        await withTempDataDir(async (dir) => {
+            const archiveId = "2026-04-20-zip-preabort";
+            await writeArchive(dir, archiveId, {"a.txt": "a"});
+            _resetArchiveExportGateForTests();
+            const abort = new AbortController();
+            abort.abort();
+            const response = await GET(
+                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`, {signal: abort.signal}),
+                await exportParams(archiveId),
+            );
+            await response.body?.cancel();
+            assert.equal(activeArchiveExportCount(), 0);
+            const next = await GET(
+                new Request(`http://127.0.0.1/api/archives/${archiveId}/export`),
+                await exportParams(archiveId),
+            );
+            assert.equal(next.status, 200);
+            await next.body?.cancel();
+            _resetArchiveExportGateForTests();
         });
     });
 });

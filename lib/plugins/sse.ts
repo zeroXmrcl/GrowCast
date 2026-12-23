@@ -154,9 +154,14 @@ export function pluginLiveSseResponse(pluginId: string, request?: Request): Resp
             timer = setInterval(() => {
                 void readPluginLive(pluginId).then((state) => send("heartbeat", state));
             }, PLUGIN_HEARTBEAT_MS);
-            request?.signal.addEventListener("abort", () => {
+            const onAbort = () => {
                 closeStream(controller);
-            }, {once: true});
+            };
+            if (request?.signal.aborted) {
+                onAbort();
+            } else {
+                request?.signal.addEventListener("abort", onAbort, {once: true});
+            }
         },
         cancel() {
             closeStream();
