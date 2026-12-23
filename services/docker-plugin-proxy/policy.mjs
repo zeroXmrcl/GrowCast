@@ -181,6 +181,24 @@ export function networkModeAllowed(mode, env = process.env) {
     return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) && folded !== "host";
 }
 
+export function userValueAllowed(user) {
+    if (typeof user !== "string") {
+        return false;
+    }
+    const value = user.trim();
+    if (!value) {
+        return true;
+    }
+    const name = value.split(":", 1)[0].trim();
+    if (!name) {
+        return true;
+    }
+    if (name.toLowerCase() === "root") {
+        return false;
+    }
+    return !/^0+$/.test(name);
+}
+
 export function containerLabeled(inspect) {
     const labels = inspect?.Config?.Labels ?? inspect?.Labels ?? {};
     const pluginId = labels[PLUGIN_LABEL];
@@ -526,7 +544,7 @@ export function normalizeCreateBody(body, env = process.env) {
     }
     out.Image = top.value.Image.trim();
     if (top.value.User !== undefined) {
-        if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64) {
+        if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64 || !userValueAllowed(top.value.User)) {
             return {ok: false, reason: "invalid User"};
         }
         out.User = top.value.User;

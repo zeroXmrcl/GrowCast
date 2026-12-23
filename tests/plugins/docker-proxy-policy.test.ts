@@ -268,6 +268,17 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         assert.equal(decision.upstreamBody.HostConfig.Privileged, undefined);
     });
 
+    it("refuses User values 0 and root", () => {
+        for (const user of ["0", "root", "0:0", "root:root", "root:1001", "00", "0:1001", "00:0"]) {
+            const decision = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: user}, env);
+            assert.equal(decision.allow, false, user);
+        }
+        const allowed = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: "1001:1001"}, env);
+        assert.equal(allowed.allow, true);
+        const omitted = authorizeCreate("plugin-growcast-ggs", safeCreate(), env);
+        assert.equal(omitted.allow, true);
+    });
+
     it("rejects unknown create keys", () => {
         const decision = authorizeCreate("plugin-growcast-ggs", {
             ...safeCreate(),
