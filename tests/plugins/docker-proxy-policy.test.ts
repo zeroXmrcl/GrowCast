@@ -72,6 +72,7 @@ describe("docker plugin proxy policy", () => {
         const body = {
             Image: "growcast-plugin-ggs:local",
             Labels: {"growcast.plugin": "growcast.ggs"},
+            User: "1001:1001",
             HostConfig: {
                 Privileged: false,
                 CapAdd: [],
@@ -91,6 +92,7 @@ describe("docker plugin proxy policy", () => {
         const base = {
             Image: "growcast-plugin-ggs:local",
             Labels: {"growcast.plugin": "growcast.ggs"},
+            User: "1001:1001",
             HostConfig: {
                 Binds: ["<install-dir>/plugins/ggs:/plugin:ro", "<install-dir>/data/plugins/growcast.ggs:/data"],
             },
@@ -170,6 +172,7 @@ function safeCreate(hostConfig = {}) {
     return {
         Image: "growcast-plugin-ggs:local",
         Labels: {"growcast.plugin": "growcast.ggs"},
+        User: "1001:1001",
         HostConfig: {
             NetworkMode: "growcast_default",
             Binds: [
@@ -225,6 +228,7 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         const nested = authorizeCreate("plugin-growcast-ggs", {
             image: "growcast-plugin-ggs:local",
             labels: {"growcast.plugin": "growcast.ggs"},
+            user: "1001:1001",
             hostconfig: {privileged: true},
         }, env);
         assert.equal(nested.allow, false);
@@ -253,6 +257,7 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         const decision = authorizeCreate("plugin-growcast-ggs", {
             image: "growcast-plugin-ggs:local",
             labels: {"growcast.plugin": "growcast.ggs"},
+            user: "1001:1001",
             hostconfig: {
                 networkmode: "growcast_default",
                 binds: [
@@ -275,8 +280,95 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         }
         const allowed = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: "1001:1001"}, env);
         assert.equal(allowed.allow, true);
-        const omitted = authorizeCreate("plugin-growcast-ggs", safeCreate(), env);
-        assert.equal(omitted.allow, true);
+        const omittedBody = {...safeCreate()};
+        delete omittedBody.User;
+        const omitted = authorizeCreate("plugin-growcast-ggs", omittedBody, env);
+        assert.equal(omitted.allow, false);
+    });
+
+    it("requires a numeric user and group for plugin containers", async () => {
+        const refused = [
+            "+0",
+            "-0",
+            "0x0",
+            ":0",
+            ":root",
+            "",
+            " ",
+            "   ",
+            "1001:0",
+            "0",
+            "0:0",
+            "root",
+            " 1001:1001",
+            "1001:1001\n",
+            "1001",
+        ];
+        for (const user of refused) {
+            const decision = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: user}, env);
+            assert.equal(decision.allow, false, JSON.stringify(user));
+            assert.equal(decision.reason, "invalid User", JSON.stringify(user));
+        }
+        const omittedBody = {...safeCreate()};
+        delete omittedBody.User;
+        const omitted = authorizeCreate("plugin-growcast-ggs", omittedBody, env);
+        assert.equal(omitted.allow, false);
+        assert.equal(omitted.reason, "invalid User");
+        const allowed = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: "1001:1001"}, env);
+        assert.equal(allowed.allow, true);
+        const foldedBody = {...safeCreate(), user: "1001:1001"};
+        delete foldedBody.User;
+        const folded = authorizeCreate("plugin-growcast-ggs", foldedBody, env);
+        assert.equal(folded.allow, true);
+        const foldedRootBody = {...safeCreate(), user: "1001:0"};
+        delete foldedRootBody.User;
+        const foldedRoot = authorizeCreate("plugin-growcast-ggs", foldedRootBody, env);
+        assert.equal(foldedRoot.allow, false);
+        assert.equal(foldedRoot.reason, "invalid User");
+        for (const pathname of [
+            "/containers/plugin-growcast-ggs/update",
+            "/containers/plugin-growcast-ggs/exec",
+            "/exec/plugin-growcast-ggs/start",
+        ]) {
+            const decision = await authorizeDockerRequest(
+                {method: "POST", pathname, body: {User: "1001:1001"}},
+                {inspect: async () => pluginInspect, env},
+            );
+            assert.equal(decision.allow, false, pathname);
+        }
+        const previousHost = process.env.GROWCAST_HOST_PROJECT;
+        const previousNetwork = process.env.GROWCAST_PLUGIN_NETWORK;
+        process.env.GROWCAST_HOST_PROJECT = "<install-dir>";
+        process.env.GROWCAST_PLUGIN_NETWORK = "growcast_default";
+        try {
+            const {pluginCreateConfig} = await import("../../lib/plugins/docker-engine.ts");
+            const body = await pluginCreateConfig({
+                folderName: "ggs",
+                folderPath: "/tmp/ggs",
+                manifest: {
+                    id: "growcast.ggs",
+                    name: "GGS",
+                    version: "1.0.0",
+                    apiVersion: 1,
+                    runtime: {type: "python", entry: "backend/main.py"},
+                },
+            }, "plugin-token");
+            assert.equal(body.User, "1001:1001");
+            const created = authorizeCreate("plugin-growcast-ggs", body, env);
+            assert.equal(created.allow, true, created.reason);
+            assert.equal(created.upstreamBody.User, "1001:1001");
+        } finally {
+            if (previousHost === undefined) {
+                delete process.env.GROWCAST_HOST_PROJECT;
+            } else {
+                process.env.GROWCAST_HOST_PROJECT = previousHost;
+            }
+            if (previousNetwork === undefined) {
+                delete process.env.GROWCAST_PLUGIN_NETWORK;
+            } else {
+                process.env.GROWCAST_PLUGIN_NETWORK = previousNetwork;
+            }
+        }
     });
 
     it("rejects unknown create keys", () => {

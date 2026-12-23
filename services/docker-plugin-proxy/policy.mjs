@@ -211,21 +211,7 @@ export function networkModeAllowed(mode, env = process.env) {
 }
 
 export function userValueAllowed(user) {
-    if (typeof user !== "string") {
-        return false;
-    }
-    const value = user.trim();
-    if (!value) {
-        return true;
-    }
-    const name = value.split(":", 1)[0].trim();
-    if (!name) {
-        return true;
-    }
-    if (name.toLowerCase() === "root") {
-        return false;
-    }
-    return !/^0+$/.test(name);
+    return typeof user === "string" && /^[1-9]\d{0,9}:[1-9]\d{0,9}$/.test(user);
 }
 
 export function containerLabeled(inspect) {
@@ -572,12 +558,10 @@ export function normalizeCreateBody(body, env = process.env) {
         return {ok: false, reason: "image is not on the plugin allowlist"};
     }
     out.Image = top.value.Image.trim();
-    if (top.value.User !== undefined) {
-        if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64 || !userValueAllowed(top.value.User)) {
-            return {ok: false, reason: "invalid User"};
-        }
-        out.User = top.value.User;
+    if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64 || !userValueAllowed(top.value.User)) {
+        return {ok: false, reason: "invalid User"};
     }
+    out.User = top.value.User;
     if (top.value.Env !== undefined) {
         const env = stringList(top.value.Env, "Env");
         if (!env.ok) {
