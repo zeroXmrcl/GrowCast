@@ -15,6 +15,8 @@ const EVENTSUB_SUBSCRIPTIONS_URL = "https://api.twitch.tv/helix/eventsub/subscri
 const TOKEN_URL = "https://id.twitch.tv/oauth2/token";
 const EVENTSUB_TIMEOUT_MS = 8_000;
 const EVENTSUB_MAX_SKEW_MS = 10 * 60 * 1000;
+const EVENTSUB_MESSAGE_ID_TTL_MS = 15 * 60 * 1000;
+const EVENTSUB_MESSAGE_ID_MAX = 4096;
 const SHA256_PREFIX = "sha256=";
 const RFC3339 =
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -150,6 +152,40 @@ function headerValue(headers: Headers, name: string): string {
     return headers.get(name)?.trim() ?? "";
 }
 
+const seenEventsubMessageIds = new Map<string, number>();
+
+function pruneSeenEventsubMessageIds(nowMs: number): void {
+    for (const [id, expiresAt] of seenEventsubMessageIds) {
+        if (expiresAt > nowMs) {
+            break;
+        }
+        seenEventsubMessageIds.delete(id);
+    }
+    while (seenEventsubMessageIds.size > EVENTSUB_MESSAGE_ID_MAX) {
+        const oldest = seenEventsubMessageIds.keys().next().value;
+        if (oldest === undefined) {
+            break;
+        }
+        seenEventsubMessageIds.delete(oldest);
+    }
+}
+
+function rememberEventsubMessageId(messageId: string, nowMs = Date.now()): boolean {
+    pruneSeenEventsubMessageIds(nowMs);
+    const expiresAt = seenEventsubMessageIds.get(messageId);
+    if (expiresAt !== undefined && expiresAt > nowMs) {
+        return true;
+    }
+    seenEventsubMessageIds.delete(messageId);
+    seenEventsubMessageIds.set(messageId, nowMs + EVENTSUB_MESSAGE_ID_TTL_MS);
+    pruneSeenEventsubMessageIds(nowMs);
+    return false;
+}
+
+export function _resetEventsubMessageIdsForTests(): void {
+    seenEventsubMessageIds.clear();
+}
+
 function parseJsonBody(rawBody: string): unknown {
     try {
         return JSON.parse(rawBody) as unknown;
@@ -181,6 +217,10 @@ export async function eventsubNotificationResponse(
         !eventsubTimestampFresh(timestamp)
     ) {
         return forbidden();
+    }
+
+    if (messageType === "notification" && rememberEventsubMessageId(messageId)) {
+        return noContent();
     }
 
     if (messageType === "webhook_callback_verification") {

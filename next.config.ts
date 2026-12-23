@@ -42,6 +42,7 @@ const PROGRAM_FRAME_HEADERS = [
 
 const nextConfig: NextConfig = {
     output: isStandaloneBuild ? "standalone" : undefined,
+    poweredByHeader: false,
     serverExternalPackages: ["sharp"],
     // Standalone tracing copies sharp's .node but not @img/sharp-libvips-*,
     // which provides libvips-cpp.so on Alpine musl.
