@@ -1,5 +1,6 @@
 import {randomBytes} from "node:crypto";
 import {copyFile, cp, mkdir, readdir, readFile, rename, rm, unlink, writeFile} from "node:fs/promises";
+import {cleanArchiveDirectory} from "@/lib/archive-fields.mjs";
 import {atomicWriteFile} from "@/lib/atomic-file";
 import path from "node:path";
 import {withGrowWriteLock} from "@/lib/grow-write-lock";
@@ -22,7 +23,7 @@ import {
     runPluginGrowReset,
 } from "@/lib/plugins/hooks";
 import {isPluginId} from "@/lib/plugins/ids";
-import {pluginDataDir} from "@/lib/plugins/paths";
+import {pluginDataDir, pluginsRoot} from "@/lib/plugins/paths";
 import type {PluginGrowArchive} from "@/lib/plugins/types";
 import {AiSummaryCopyError, resetAiSummaryCurrentLocked, stageAiSummaryArchive} from "@/lib/ai-summary/archive";
 import {logAiSummary} from "@/lib/ai-summary/log";
@@ -542,6 +543,10 @@ async function completeCurrentGrowUnlocked(
             path.join(stagingRoot, "grow.json"),
             JSON.stringify(archive, null, 2),
         );
+        await cleanArchiveDirectory(stagingRoot, {
+            write: true,
+            pluginsDir: pluginsRoot(),
+        });
         await rename(stagingRoot, destinationRoot);
         const reset = resetLiveGrow ?? ((current: GrowRecord) => replaceCurrentGrow(buildNextGrow(current)));
         try {

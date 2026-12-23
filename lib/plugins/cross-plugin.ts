@@ -1,3 +1,4 @@
+import {stripSerialFields} from "@/lib/archive-fields.mjs";
 import {pluginIdForExport} from "@/lib/plugins/capabilities";
 import {readPluginLive, readPluginState} from "@/lib/plugins/store";
 import type {PluginLiveState} from "@/lib/plugins/types";
@@ -23,5 +24,5 @@ export async function readTentEnergyKwh(window: "today" | "7d" | "30d" | "grow" 
 
 export async function readPluginPublicState(pluginId: string): Promise<Record<string, unknown> | null> {
     const stored = await readPluginState(pluginId);
-    return stored?.state ?? null;
+    return stored?.state ? stripSerialFields(stored.state) : null;
 }

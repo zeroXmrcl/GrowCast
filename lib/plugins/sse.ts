@@ -1,3 +1,4 @@
+import {stripPublicPluginLive} from "@/lib/archive-fields.mjs";
 import {extractClientIp} from "@/lib/request-trust";
 import {readPluginLive} from "@/lib/plugins/store";
 import {PLUGIN_HEARTBEAT_MS, type PluginLiveState} from "@/lib/plugins/types";
@@ -146,7 +147,7 @@ export function pluginLiveSseResponse(pluginId: string, request?: Request): Resp
                 if (closed) {
                     return;
                 }
-                const payload = `event: ${event}\ndata: ${JSON.stringify(state)}\n\n`;
+                const payload = `event: ${event}\ndata: ${JSON.stringify(stripPublicPluginLive(state))}\n\n`;
                 controller.enqueue(new TextEncoder().encode(payload));
             };
             void readPluginLive(pluginId).then((state) => send("snapshot", state));

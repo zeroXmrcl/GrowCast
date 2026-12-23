@@ -1,3 +1,4 @@
+import {stripPublicPluginLive, stripSerialFields} from "@/lib/archive-fields.mjs";
 import {isAdminAuthenticated} from "@/lib/admin-auth";
 import {isSameOriginRequest} from "@/lib/same-origin";
 import {readPluginConfig, readPluginConfigForBackend, stripSecrets, writePluginConfig} from "@/lib/plugins/config";
@@ -106,7 +107,7 @@ export async function pluginPublicGetResponse(pluginIdParam: string): Promise<Re
         return noStoreJson({error: "Unknown plugin"}, 404);
     }
     const live = await readPluginLive(pluginId);
-    return Response.json(live, {headers: {"Cache-Control": "no-store, must-revalidate"}});
+    return Response.json(stripPublicPluginLive(live), {headers: {"Cache-Control": "no-store, must-revalidate"}});
 }
 
 export async function pluginPublicStreamResponse(request: Request, pluginIdParam: string): Promise<Response> {
@@ -131,9 +132,23 @@ export async function pluginPublicDispatch(
     }
     const host = await loadHostModule(discovered, record.currentHash);
     if (host?.handlePublic) {
-        return host.handlePublic(request, remainder);
+        return stripPublicJsonResponse(await host.handlePublic(request, remainder));
     }
     return noStoreJson({error: "Plugin has no public handler"}, 404);
+}
+
+async function stripPublicJsonResponse(response: Response): Promise<Response> {
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+        return response;
+    }
+    const body = await response.clone().json().catch(() => undefined);
+    if (body === undefined) {
+        return response;
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return Response.json(stripSerialFields(body), {status: response.status, headers});
 }
 
 export async function pluginSeriesGetResponse(pluginId: string, keys: string[], window: string): Promise<Response> {
@@ -146,7 +161,7 @@ export async function pluginSeriesGetResponse(pluginId: string, keys: string[], 
         : window === "7d" ? pluginDateWindow(today, 7)
             : [today];
     const series = await readPluginSeries(pluginId, keys, days);
-    return noStoreJson({pluginId, window, series});
+    return noStoreJson(stripSerialFields({pluginId, window, series}));
 }
 
 export async function pluginProxyResponse(
