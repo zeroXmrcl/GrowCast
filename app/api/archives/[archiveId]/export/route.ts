@@ -31,56 +31,95 @@ function attachExportLifecycle(
 ): ReadableStream<Uint8Array> {
     const reader = source.getReader();
     let released = false;
+    let interrupted = false;
+    let interruptError: Error | undefined;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const onAbort = () => {
+        interrupt("aborted");
+    };
+    const cleanup = () => {
         if (released) {
             return;
         }
         released = true;
         clearTimeout(timer);
         clearTimeout(idleTimer);
+        request.signal.removeEventListener("abort", onAbort);
         releaseArchiveExport(ip);
     };
+    const failController = (error: unknown) => {
+        if (!controller) {
+            return;
+        }
+        try {
+            controller.error(error);
+        } catch {
+            /* stream already closed or cancelled */
+        }
+    };
+    const interrupt = (reason: string) => {
+        if (released || interrupted) {
+            return;
+        }
+        interrupted = true;
+        interruptError = new Error(reason);
+        cleanup();
+        void reader.cancel(reason).catch(() => undefined);
+        failController(interruptError);
+    };
     const armIdle = () => {
+        if (released || interrupted) {
+            return;
+        }
         clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
-            void reader.cancel("idle").finally(finish);
+            interrupt("idle");
         }, idleMs);
     };
-    const timer = setTimeout(() => {
-        void reader.cancel("timeout").finally(finish);
-    }, timeoutMs);
-    armIdle();
-    const onAbort = () => {
-        void reader.cancel("aborted").finally(finish);
-    };
-    if (request.signal.aborted) {
-        onAbort();
-    } else {
-        request.signal.addEventListener("abort", onAbort, {once: true});
-    }
     return new ReadableStream<Uint8Array>({
-        async pull(controller) {
+        start(streamController) {
+            controller = streamController;
+            timer = setTimeout(() => {
+                interrupt("timeout");
+            }, timeoutMs);
+            armIdle();
+            if (request.signal.aborted) {
+                onAbort();
+            } else {
+                request.signal.addEventListener("abort", onAbort, {once: true});
+            }
+        },
+        async pull(streamController) {
             clearTimeout(idleTimer);
             try {
                 const {done, value} = await reader.read();
-                if (done) {
-                    finish();
-                    controller.close();
+                if (interrupted) {
+                    failController(interruptError ?? new Error("aborted"));
                     return;
                 }
-                controller.enqueue(value);
+                if (done) {
+                    cleanup();
+                    streamController.close();
+                    return;
+                }
+                streamController.enqueue(value);
                 armIdle();
             } catch (error) {
-                finish();
-                controller.error(error);
+                if (interrupted) {
+                    failController(interruptError ?? error);
+                    return;
+                }
+                cleanup();
+                streamController.error(error);
             }
         },
         async cancel() {
             try {
                 await reader.cancel();
             } finally {
-                finish();
+                cleanup();
             }
         },
     });
