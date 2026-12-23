@@ -456,6 +456,114 @@ export async function handleAction() {
         });
     });
 
+    it("repairs damaged JSONL lines when a grow is finished", async () => {
+        await withPluginHarness(async ({dataDir, writePlugin}) => {
+            const valid = JSON.stringify({
+                t: "2026-04-20T12:00:00.000Z",
+                serial: SERIAL_A,
+                metrics: {"pv.power": 11},
+            });
+            await enableArchivePlugin(writePlugin, "community.example", {
+                "plugins/community.example/series/2026-04-20.jsonl": `\0\0${valid}\n{"t":"partial"`,
+            });
+            const sources: ArchiveMediaSources = {
+                snapshotsDir: path.join(dataDir, "snapshots"),
+                timelapseDir: path.join(dataDir, "timelapse"),
+                picturesDir: path.join(dataDir, "pictures"),
+            };
+            await mkdir(sources.snapshotsDir, {recursive: true});
+            await mkdir(sources.timelapseDir, {recursive: true});
+            await mkdir(sources.picturesDir, {recursive: true});
+            _resetGrowWriteLockForTests();
+            const live = await updateCurrentGrow({name: "Jsonl Run", plant: "Basil", streamUrl: ""});
+            const result = await completeCurrentGrow({
+                harvestedAt: "2026-04-20",
+                yieldGrams: null,
+                finalNotes: "",
+                expectedGrowId: live.id,
+                pluginIds: ["community.example"],
+            }, sources);
+            assert.equal(result.ok, true);
+            if (!result.ok) {
+                return;
+            }
+            const series = await readFile(
+                path.join(dataDir, "archives", result.archive.archiveId, "plugins", "community.example", "series", "2026-04-20.jsonl"),
+                "utf8",
+            );
+            assert.equal(series.includes("\0"), false);
+            assert.equal(series.includes("partial"), false);
+            assert.equal(series.toUpperCase().includes(SERIAL_A), false);
+            const row = JSON.parse(series.trim()) as {serial: string; metrics: Record<string, number>};
+            assert.equal(row.serial, "DEVICE1");
+            assert.equal(row.metrics["pv.power"], 11);
+        });
+    });
+
+    it("fails finishing a grow when a broken plugin manifest has archive data", async () => {
+        await withPluginHarness(async ({dataDir, pluginsDir, writePlugin}) => {
+            await enableArchivePlugin(writePlugin, "community.example", {
+                "plugins/community.broken/state.json": JSON.stringify({
+                    metrics: {"pv.power": {value: 4}},
+                }),
+            });
+            await mkdir(path.join(pluginsDir, "broken"), {recursive: true});
+            await writeFile(path.join(pluginsDir, "broken", "plugin.json"), "{");
+            const sources: ArchiveMediaSources = {
+                snapshotsDir: path.join(dataDir, "snapshots"),
+                timelapseDir: path.join(dataDir, "timelapse"),
+                picturesDir: path.join(dataDir, "pictures"),
+            };
+            await mkdir(sources.snapshotsDir, {recursive: true});
+            await mkdir(sources.timelapseDir, {recursive: true});
+            await mkdir(sources.picturesDir, {recursive: true});
+            _resetGrowWriteLockForTests();
+            const live = await updateCurrentGrow({name: "Broken Manifest", plant: "Basil", streamUrl: ""});
+            const result = await completeCurrentGrow({
+                harvestedAt: "2026-04-20",
+                yieldGrams: null,
+                finalNotes: "",
+                expectedGrowId: live.id,
+                pluginIds: ["community.example"],
+            }, sources);
+            assert.equal(result.ok, false);
+            assert.deepEqual(await listArchivedGrows(), []);
+            assert.equal((await getCurrentGrow()).id, live.id);
+        });
+    });
+
+    it("finishes a grow when a broken plugin manifest has no archive data", async () => {
+        await withPluginHarness(async ({dataDir, pluginsDir, writePlugin}) => {
+            await enableArchivePlugin(writePlugin, "community.example", {
+                "plugins/community.example/raw.json": JSON.stringify({ok: true}),
+            });
+            await mkdir(path.join(pluginsDir, "broken"), {recursive: true});
+            await writeFile(path.join(pluginsDir, "broken", "plugin.json"), "{");
+            const sources: ArchiveMediaSources = {
+                snapshotsDir: path.join(dataDir, "snapshots"),
+                timelapseDir: path.join(dataDir, "timelapse"),
+                picturesDir: path.join(dataDir, "pictures"),
+            };
+            await mkdir(sources.snapshotsDir, {recursive: true});
+            await mkdir(sources.timelapseDir, {recursive: true});
+            await mkdir(sources.picturesDir, {recursive: true});
+            _resetGrowWriteLockForTests();
+            const live = await updateCurrentGrow({name: "Unused Broken", plant: "Basil", streamUrl: ""});
+            const result = await completeCurrentGrow({
+                harvestedAt: "2026-04-20",
+                yieldGrams: null,
+                finalNotes: "",
+                expectedGrowId: live.id,
+                pluginIds: ["community.example"],
+            }, sources);
+            assert.equal(result.ok, true);
+            if (!result.ok) {
+                return;
+            }
+            assert.equal((await listArchivedGrows()).length, 1);
+        });
+    });
+
     it("leaves no visible archive and keeps live data when cleaning fails", async () => {
         await withPluginHarness(async ({dataDir, writePlugin}) => {
             await enableArchivePlugin(writePlugin, "community.example", {

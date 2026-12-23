@@ -546,6 +546,8 @@ async function completeCurrentGrowUnlocked(
         await cleanArchiveDirectory(stagingRoot, {
             write: true,
             pluginsDir: pluginsRoot(),
+            allowMissingPluginsDir: true,
+            strictPluginManifests: true,
         });
         await rename(stagingRoot, destinationRoot);
         const reset = resetLiveGrow ?? ((current: GrowRecord) => replaceCurrentGrow(buildNextGrow(current)));

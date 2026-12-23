@@ -104,6 +104,104 @@ describe("clean-archive-fields script", {concurrency: 1}, () => {
         }
     });
 
+    it("repairs NUL-prefixed JSONL lines and drops a half-written last line", async () => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "growcast-clean-jsonl-"));
+        try {
+            const dayPath = path.join(root, "day.jsonl");
+            const valid = JSON.stringify({serial: SERIAL, watts: 4});
+            await writeFile(dayPath, `\0\0${valid}\n{"t":"partial"`);
+            const result = await runScript([root, "--write"]);
+            assert.equal(result.code, 0, result.stderr);
+            assert.match(result.stdout, /repaired=1/);
+            assert.match(result.stdout, /invalid=1/);
+            assert.equal(result.stdout.includes(SERIAL), false);
+            assert.equal(result.stderr.includes(SERIAL), false);
+            const cleaned = await readFile(dayPath, "utf8");
+            assert.equal(cleaned.includes("\0"), false);
+            assert.equal(cleaned.includes("partial"), false);
+            const row = JSON.parse(cleaned.trim()) as {serial: string; watts: number};
+            assert.equal(row.serial, "DEVICE1");
+            assert.equal(row.watts, 4);
+            const second = await runScript([root, "--write"]);
+            assert.equal(second.code, 0, second.stderr);
+            assert.match(second.stdout, /^0 files\n$/);
+        } finally {
+            await rm(root, {recursive: true, force: true});
+        }
+    });
+
+    it("fails before changing files when the plugins folder is missing", async () => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "growcast-clean-plugins-"));
+        try {
+            const statePath = path.join(root, "state.json");
+            await writeFile(statePath, `${JSON.stringify({
+                metrics: {"pv.power": {value: 1}, "grid.power": {value: 2}},
+            })}\n`);
+            const before = await readFile(statePath, "utf8");
+            const result = await runScript([root, "--plugins", path.join(root, "missing-plugins"), "--write"]);
+            assert.notEqual(result.code, 0);
+            assert.equal(await readFile(statePath, "utf8"), before);
+        } finally {
+            await rm(root, {recursive: true, force: true});
+        }
+    });
+
+    it("prints a notice when a plugin has metrics but no public list", async () => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "growcast-clean-notice-"));
+        const pluginsDir = path.join(root, "plugins");
+        const archiveDir = path.join(root, "archive");
+        try {
+            await mkdir(path.join(pluginsDir, "example"), {recursive: true});
+            await mkdir(path.join(archiveDir, "plugins", "community.example", "series"), {recursive: true});
+            await writeFile(path.join(pluginsDir, "example", "plugin.json"), JSON.stringify({
+                id: "community.example",
+            }));
+            await writeFile(
+                path.join(archiveDir, "plugins", "community.example", "state.json"),
+                `${JSON.stringify({metrics: {"pv.power": {value: 3}, "house.power": {value: 8}}})}\n`,
+            );
+            await writeFile(
+                path.join(archiveDir, "plugins", "community.example", "series", "day.jsonl"),
+                `${JSON.stringify({t: "2026-04-20T12:00:00.000Z", metrics: {"pv.power": 3, "grid.power": 1}})}\n`,
+            );
+            const result = await runScript([archiveDir, "--plugins", pluginsDir]);
+            assert.equal(result.code, 0, result.stderr);
+            assert.match(result.stdout, /community\.example: no public metric list, only household names removed/);
+        } finally {
+            await rm(root, {recursive: true, force: true});
+        }
+    });
+
+    it("replaces a short serial only as a whole value or key prefix", async () => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "growcast-clean-short-"));
+        try {
+            const file = path.join(root, "energy.json");
+            await writeFile(file, `${JSON.stringify({
+                devices: [{serial: "A1", name: "A10"}],
+                label: "panel A1",
+                count: 1,
+                samples: {"A1:light": 7, A10: 8},
+            })}\n`);
+            const result = await runScript([root, "--write"]);
+            assert.equal(result.code, 0, result.stderr);
+            const cleaned = JSON.parse(await readFile(file, "utf8")) as {
+                devices: Array<{serial: string; name: string}>;
+                label: string;
+                count: number;
+                samples: Record<string, number>;
+            };
+            assert.equal(cleaned.devices[0]?.serial, "DEVICE1");
+            assert.equal(cleaned.devices[0]?.name, "A10");
+            assert.equal(cleaned.label, "panel A1");
+            assert.equal(cleaned.count, 1);
+            assert.equal(cleaned.samples["DEVICE1:light"], 7);
+            assert.equal(cleaned.samples.A10, 8);
+            assert.equal(cleaned.samples["A1:light"], undefined);
+        } finally {
+            await rm(root, {recursive: true, force: true});
+        }
+    });
+
     it("does not follow symlinks and keeps mode and modification time", async () => {
         const root = await mkdtemp(path.join(os.tmpdir(), "growcast-clean-meta-"));
         try {

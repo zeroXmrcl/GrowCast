@@ -59,13 +59,17 @@ try {
         write: options.write,
         preserveMetadata: true,
         pluginsDir: options.pluginsDir,
+        allowMissingPluginsDir: false,
         metrics: Object.keys(options.metrics).length > 0 ? options.metrics : undefined,
     });
+    for (const notice of result.notices) {
+        console.log(notice);
+    }
     if (result.changes.length === 0) {
         console.log("0 files");
     } else {
         for (const change of result.changes) {
-            console.log(`${change.file} serials=${change.serials} metrics=${change.metrics} lines=${change.lines}`);
+            console.log(`${change.file} serials=${change.serials} metrics=${change.metrics} lines=${change.lines} repaired=${change.repaired} invalid=${change.invalid}`);
         }
     }
 } catch (error) {

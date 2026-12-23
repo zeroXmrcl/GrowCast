@@ -9,12 +9,17 @@ export function cleanArchiveDirectory(
         preserveMetadata?: boolean;
         pluginsDir?: string;
         metrics?: Record<string, string[]>;
+        allowMissingPluginsDir?: boolean;
+        strictPluginManifests?: boolean;
     },
 ): Promise<{
+    notices: string[];
     changes: Array<{
         file: string;
         serials: number;
         metrics: number;
         lines: number;
+        repaired: number;
+        invalid: number;
     }>;
 }>;
