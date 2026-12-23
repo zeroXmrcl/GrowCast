@@ -168,14 +168,14 @@ export function bindAllowed(bind, pluginId, env = process.env) {
 export function networkModeAllowed(mode, env = process.env) {
     const value = (mode ?? "").trim();
     const folded = value.toLowerCase();
-    if (!value || folded === "default" || folded === "bridge") {
-        return true;
-    }
     if (folded === "host" || folded === "none" || folded.startsWith("container:") || folded.startsWith("ns:")) {
         return false;
     }
     const expected = (env.GROWCAST_PLUGIN_NETWORK ?? "").trim();
-    if (expected && value === expected) {
+    if (expected) {
+        return value === expected;
+    }
+    if (!value || folded === "default" || folded === "bridge") {
         return true;
     }
     return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) && folded !== "host";
@@ -580,6 +580,14 @@ export function normalizeCreateBody(body, env = process.env) {
         return {ok: false, reason: "named volumes are not allowed"};
     }
     if (top.value.NetworkingConfig !== undefined && !emptyOrAbsent(top.value.NetworkingConfig)) {
+        const endpoints = isObject(top.value.NetworkingConfig) ? top.value.NetworkingConfig.EndpointsConfig : undefined;
+        if (isObject(endpoints)) {
+            for (const networkName of Object.keys(endpoints)) {
+                if (!networkModeAllowed(networkName, env)) {
+                    return {ok: false, reason: "network mode is not allowed"};
+                }
+            }
+        }
         return {ok: false, reason: "NetworkingConfig is not allowed"};
     }
     if (top.value.HostConfig === undefined) {

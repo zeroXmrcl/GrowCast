@@ -134,6 +134,34 @@ describe("docker plugin proxy policy", () => {
         assert.equal(networkModeAllowed("host", env), false);
         assert.equal(networkModeAllowed("growcast_default", env), true);
     });
+
+    it("accepts only the configured plugin network", async () => {
+        assert.equal(networkModeAllowed("growcast_default", env), true);
+        assert.equal(networkModeAllowed("bridge", env), false);
+        assert.equal(networkModeAllowed("default", env), false);
+        assert.equal(networkModeAllowed("othernet", env), false);
+        assert.equal(networkModeAllowed("", env), false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", safeCreate({NetworkMode: "bridge"}), env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", safeCreate({NetworkMode: "othernet"}), env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", {
+            ...safeCreate(),
+            NetworkingConfig: {EndpointsConfig: {othernet: {}}},
+        }, env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", {
+            ...safeCreate(),
+            NetworkingConfig: {EndpointsConfig: {growcast_default: {}}},
+        }, env).allow, false);
+        const connect = await authorizeDockerRequest(
+            {method: "POST", pathname: "/networks/othernet/connect"},
+            {inspect: async () => pluginInspect, env},
+        );
+        assert.equal(connect.allow, false);
+        const open = {GROWCAST_HOST_PROJECT: "<install-dir>"};
+        assert.equal(networkModeAllowed("bridge", open), true);
+        assert.equal(networkModeAllowed("default", open), true);
+        assert.equal(networkModeAllowed("othernet", open), true);
+        assert.equal(networkModeAllowed("host", open), false);
+    });
 });
 
 const tokenEnv = {...env, GROWCAST_DOCKER_PROXY_TOKEN: "proxy-token-value"};
