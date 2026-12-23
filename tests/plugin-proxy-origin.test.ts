@@ -80,6 +80,50 @@ describe("plugin admin POST origin check", () => {
         });
     });
 
+    it("checks origin on x admin POST routes", async () => {
+        await withPluginHarness(async ({writePlugin}) => {
+            await writePlugin("example", {
+                ...SAMPLE_MANIFEST,
+                hostModule: "host/index.js",
+            }, {
+                "host/index.js": "export async function handleAction(_request, remainder) { return new Response(remainder); }\n",
+            });
+            await enablePlugin("community.example");
+            for (const route of ["energy", "spider-farmer"]) {
+                const cross = await pluginProxyResponse(
+                    new Request(`https://grow.0xmarcel.com/api/plugins/v1/community.example/x/${route}`, {
+                        method: "POST",
+                        headers: {
+                            origin: "https://evil.example",
+                            "content-type": "application/json",
+                        },
+                        body: "{}",
+                    }),
+                    "community.example",
+                    route,
+                    async () => true,
+                );
+                assert.equal(cross.status, 403, route);
+                const same = await pluginProxyResponse(
+                    new Request(`https://grow.0xmarcel.com/api/plugins/v1/community.example/x/${route}`, {
+                        method: "POST",
+                        headers: {
+                            origin: "https://grow.0xmarcel.com",
+                            host: "grow.0xmarcel.com",
+                            "content-type": "application/json",
+                        },
+                        body: "{}",
+                    }),
+                    "community.example",
+                    route,
+                    async () => true,
+                );
+                assert.equal(same.status, 200, route);
+                assert.equal(await same.text(), route);
+            }
+        });
+    });
+
     it("rejects a cross-origin admin POST that also sends a Bearer header", async () => {
         const request = new Request("https://grow.0xmarcel.com/api/plugins/v1/growcast.solar/x/config", {
             method: "POST",
