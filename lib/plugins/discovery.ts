@@ -79,6 +79,7 @@ async function discoverPluginsUncached(root: string): Promise<DiscoveryResult> {
     } catch {
         return {plugins: [], issues: []};
     }
+    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     const plugins: DiscoveredPlugin[] = [];
     const issues: DiscoveryIssue[] = [];
     const seen = new Map<string, string>();
