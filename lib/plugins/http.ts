@@ -1,4 +1,5 @@
 import {isAdminAuthenticated} from "@/lib/admin-auth";
+import {isSameOriginRequest} from "@/lib/same-origin";
 import {readPluginConfig, readPluginConfigForBackend, stripSecrets, writePluginConfig} from "@/lib/plugins/config";
 import {findDiscoveredPlugin, resolveDiscoveredPluginId} from "@/lib/plugins/discovery";
 import {requirePluginToken} from "@/lib/plugins/auth";
@@ -154,6 +155,10 @@ export async function pluginProxyResponse(
     remainder: string,
     isAdmin: () => Promise<boolean> = isAdminAuthenticated,
 ): Promise<Response> {
+    const mutating = request.method !== "GET" && request.method !== "HEAD";
+    if (mutating && !isSameOriginRequest(request)) {
+        return noStoreJson({error: "Forbidden"}, 403);
+    }
     if (!(await isAdmin())) {
         return noStoreJson({error: "Unauthorized"}, 401);
     }

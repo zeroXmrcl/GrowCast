@@ -435,6 +435,36 @@ describe("eventsubNotificationResponse", () => {
             }
         });
     });
+
+    it("answers a repeated notification message id with 204", async () => {
+        await withTempDataDir(async () => {
+            const secret = "s3cret-eventsub";
+            await writeKnownSecret(secret);
+            _resetOverlayAlertHubForTests();
+            try {
+                const id = "msg-follow-repeat";
+                const ts = freshTimestamp();
+                const body = JSON.stringify({
+                    subscription: {type: "channel.follow"},
+                    event: {user_name: "Ada"},
+                });
+                const headers = eventsubHeaders({
+                    id,
+                    timestamp: ts,
+                    signature: sign(secret, id, ts, body),
+                    type: "notification",
+                });
+                const first = await eventsubNotificationResponse(body, headers, {admin: false});
+                assert.equal(first.status, 204);
+                assert.equal(peekOverlayAlertQueue().filter((alert) => alert.id === id).length, 1);
+                const second = await eventsubNotificationResponse(body, headers, {admin: false});
+                assert.equal(second.status, 204);
+                assert.equal(peekOverlayAlertQueue().filter((alert) => alert.id === id).length, 1);
+            } finally {
+                _resetOverlayAlertHubForTests();
+            }
+        });
+    });
 });
 
 describe("ensureEventsubSubscriptions", () => {

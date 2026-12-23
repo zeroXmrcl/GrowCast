@@ -72,6 +72,7 @@ describe("docker plugin proxy policy", () => {
         const body = {
             Image: "growcast-plugin-ggs:local",
             Labels: {"growcast.plugin": "growcast.ggs"},
+            User: "1001:1001",
             HostConfig: {
                 Privileged: false,
                 CapAdd: [],
@@ -91,6 +92,7 @@ describe("docker plugin proxy policy", () => {
         const base = {
             Image: "growcast-plugin-ggs:local",
             Labels: {"growcast.plugin": "growcast.ggs"},
+            User: "1001:1001",
             HostConfig: {
                 Binds: ["<install-dir>/plugins/ggs:/plugin:ro", "<install-dir>/data/plugins/growcast.ggs:/data"],
             },
@@ -134,6 +136,34 @@ describe("docker plugin proxy policy", () => {
         assert.equal(networkModeAllowed("host", env), false);
         assert.equal(networkModeAllowed("growcast_default", env), true);
     });
+
+    it("accepts only the configured plugin network", async () => {
+        assert.equal(networkModeAllowed("growcast_default", env), true);
+        assert.equal(networkModeAllowed("bridge", env), false);
+        assert.equal(networkModeAllowed("default", env), false);
+        assert.equal(networkModeAllowed("othernet", env), false);
+        assert.equal(networkModeAllowed("", env), false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", safeCreate({NetworkMode: "bridge"}), env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", safeCreate({NetworkMode: "othernet"}), env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", {
+            ...safeCreate(),
+            NetworkingConfig: {EndpointsConfig: {othernet: {}}},
+        }, env).allow, false);
+        assert.equal(authorizeCreate("plugin-growcast-ggs", {
+            ...safeCreate(),
+            NetworkingConfig: {EndpointsConfig: {growcast_default: {}}},
+        }, env).allow, false);
+        const connect = await authorizeDockerRequest(
+            {method: "POST", pathname: "/networks/othernet/connect"},
+            {inspect: async () => pluginInspect, env},
+        );
+        assert.equal(connect.allow, false);
+        const open = {GROWCAST_HOST_PROJECT: "<install-dir>"};
+        assert.equal(networkModeAllowed("bridge", open), true);
+        assert.equal(networkModeAllowed("default", open), true);
+        assert.equal(networkModeAllowed("othernet", open), true);
+        assert.equal(networkModeAllowed("host", open), false);
+    });
 });
 
 const tokenEnv = {...env, GROWCAST_DOCKER_PROXY_TOKEN: "proxy-token-value"};
@@ -142,6 +172,7 @@ function safeCreate(hostConfig = {}) {
     return {
         Image: "growcast-plugin-ggs:local",
         Labels: {"growcast.plugin": "growcast.ggs"},
+        User: "1001:1001",
         HostConfig: {
             NetworkMode: "growcast_default",
             Binds: [
@@ -197,6 +228,7 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         const nested = authorizeCreate("plugin-growcast-ggs", {
             image: "growcast-plugin-ggs:local",
             labels: {"growcast.plugin": "growcast.ggs"},
+            user: "1001:1001",
             hostconfig: {privileged: true},
         }, env);
         assert.equal(nested.allow, false);
@@ -225,6 +257,7 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         const decision = authorizeCreate("plugin-growcast-ggs", {
             image: "growcast-plugin-ggs:local",
             labels: {"growcast.plugin": "growcast.ggs"},
+            user: "1001:1001",
             hostconfig: {
                 networkmode: "growcast_default",
                 binds: [
@@ -238,6 +271,104 @@ describe("docker plugin proxy case-insensitive allowlist", () => {
         assert.equal(decision.upstreamBody.HostConfig.NetworkMode, "growcast_default");
         assert.equal(decision.upstreamBody.hostconfig, undefined);
         assert.equal(decision.upstreamBody.HostConfig.Privileged, undefined);
+    });
+
+    it("refuses User values 0 and root", () => {
+        for (const user of ["0", "root", "0:0", "root:root", "root:1001", "00", "0:1001", "00:0"]) {
+            const decision = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: user}, env);
+            assert.equal(decision.allow, false, user);
+        }
+        const allowed = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: "1001:1001"}, env);
+        assert.equal(allowed.allow, true);
+        const omittedBody = {...safeCreate()};
+        delete omittedBody.User;
+        const omitted = authorizeCreate("plugin-growcast-ggs", omittedBody, env);
+        assert.equal(omitted.allow, false);
+    });
+
+    it("requires a numeric user and group for plugin containers", async () => {
+        const refused = [
+            "+0",
+            "-0",
+            "0x0",
+            ":0",
+            ":root",
+            "",
+            " ",
+            "   ",
+            "1001:0",
+            "0",
+            "0:0",
+            "root",
+            " 1001:1001",
+            "1001:1001\n",
+            "1001",
+        ];
+        for (const user of refused) {
+            const decision = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: user}, env);
+            assert.equal(decision.allow, false, JSON.stringify(user));
+            assert.equal(decision.reason, "invalid User", JSON.stringify(user));
+        }
+        const omittedBody = {...safeCreate()};
+        delete omittedBody.User;
+        const omitted = authorizeCreate("plugin-growcast-ggs", omittedBody, env);
+        assert.equal(omitted.allow, false);
+        assert.equal(omitted.reason, "invalid User");
+        const allowed = authorizeCreate("plugin-growcast-ggs", {...safeCreate(), User: "1001:1001"}, env);
+        assert.equal(allowed.allow, true);
+        const foldedBody = {...safeCreate(), user: "1001:1001"};
+        delete foldedBody.User;
+        const folded = authorizeCreate("plugin-growcast-ggs", foldedBody, env);
+        assert.equal(folded.allow, true);
+        const foldedRootBody = {...safeCreate(), user: "1001:0"};
+        delete foldedRootBody.User;
+        const foldedRoot = authorizeCreate("plugin-growcast-ggs", foldedRootBody, env);
+        assert.equal(foldedRoot.allow, false);
+        assert.equal(foldedRoot.reason, "invalid User");
+        for (const pathname of [
+            "/containers/plugin-growcast-ggs/update",
+            "/containers/plugin-growcast-ggs/exec",
+            "/exec/plugin-growcast-ggs/start",
+        ]) {
+            const decision = await authorizeDockerRequest(
+                {method: "POST", pathname, body: {User: "1001:1001"}},
+                {inspect: async () => pluginInspect, env},
+            );
+            assert.equal(decision.allow, false, pathname);
+        }
+        const previousHost = process.env.GROWCAST_HOST_PROJECT;
+        const previousNetwork = process.env.GROWCAST_PLUGIN_NETWORK;
+        process.env.GROWCAST_HOST_PROJECT = "<install-dir>";
+        process.env.GROWCAST_PLUGIN_NETWORK = "growcast_default";
+        try {
+            const {pluginCreateConfig} = await import("../../lib/plugins/docker-engine.ts");
+            const body = await pluginCreateConfig({
+                folderName: "ggs",
+                folderPath: "/tmp/ggs",
+                manifest: {
+                    id: "growcast.ggs",
+                    name: "GGS",
+                    version: "1.0.0",
+                    apiVersion: 1,
+                    runtime: {type: "python", entry: "backend/main.py"},
+                },
+            }, "plugin-token");
+            assert.equal(body.User, "1001:1001");
+            const created = authorizeCreate("plugin-growcast-ggs", body, env);
+            assert.equal(created.allow, true, created.reason);
+            assert.equal(created.upstreamBody.User, "1001:1001");
+        } finally {
+            if (previousHost === undefined) {
+                delete process.env.GROWCAST_HOST_PROJECT;
+            } else {
+                process.env.GROWCAST_HOST_PROJECT = previousHost;
+            }
+            if (previousNetwork === undefined) {
+                delete process.env.GROWCAST_PLUGIN_NETWORK;
+            } else {
+                process.env.GROWCAST_PLUGIN_NETWORK = previousNetwork;
+            }
+        }
     });
 
     it("rejects unknown create keys", () => {
@@ -283,6 +414,42 @@ describe("docker plugin proxy auth and bind", () => {
         assert.equal(bypass.allow, false);
         assert.equal(bypass.status, 403);
         assert.equal(bypass.upstreamBody, undefined);
+    });
+
+    it("refuses a repeated query parameter", async () => {
+        const headers = {authorization: "Bearer proxy-token-value"};
+        const body = JSON.stringify(safeCreate());
+        for (const url of [
+            "/containers/create?name=plugin-growcast-ggs&name=plugin-growcast-ggs",
+            "/containers/create?name=plugin-growcast-ggs&Name=plugin-growcast-ggs",
+            "/containers/create?name=plugin-growcast-ggs&n%61me=plugin-growcast-ggs",
+            "/containers/create?%6Eame=plugin-growcast-ggs&name=plugin-growcast-ggs",
+            "/containers/json?filters=%7B%7D&Filters=%7B%7D",
+        ]) {
+            const result = await evaluateProxyRequest({
+                method: url.startsWith("/containers/json") ? "GET" : "POST",
+                url,
+                headers,
+                body: url.startsWith("/containers/json") ? "" : body,
+                env: tokenEnv,
+                inspect: async () => pluginInspect,
+            });
+            assert.equal(result.allow, false, url);
+            assert.equal(result.status, 400, url);
+        }
+        const allowed = await evaluateProxyRequest({
+            method: "POST",
+            url: "/containers/create?name=plugin-growcast-ggs",
+            headers,
+            body,
+            env: tokenEnv,
+            inspect: async () => pluginInspect,
+        });
+        assert.equal(allowed.allow, true);
+        assert.equal(allowed.search, "?name=plugin-growcast-ggs");
+        const server = readFileSync(path.join(process.cwd(), "services/docker-plugin-proxy/server.mjs"), "utf8");
+        assert.match(server, /evaluated\.search/);
+        assert.doesNotMatch(server, /url\.pathname \+ url\.search/);
     });
 
     it("returns 404 for a container that does not exist yet", async () => {

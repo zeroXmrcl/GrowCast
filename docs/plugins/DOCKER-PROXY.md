@@ -20,7 +20,7 @@ Create is allowed only for:
 - Name `plugin-<id>` matching label `growcast.plugin=<id>` (dots in the id become hyphens)
 - Image on the allowlist (`growcast-plugin-*`, plus `GROWCAST_PLUGIN_IMAGES`)
 - Non-privileged, empty `CapAdd`, empty `Devices`, empty `PidMode`
-- Network mode `bridge`/`default` or `GROWCAST_PLUGIN_NETWORK` (never `host`, `container:`, or `ns:`)
+- Network mode exactly `GROWCAST_PLUGIN_NETWORK` when that variable is set; otherwise `bridge`/`default` or a plain network name (never `host`, `container:`, or `ns:`)
 - Binds only `{GROWCAST_HOST_PROJECT}/plugins/<folder>:/plugin:ro` and `{GROWCAST_HOST_PROJECT}/data/plugins/<id>:/data`
 
 Set `GROWCAST_HOST_PROJECT` to the compose project directory on the host. The engine sees those host paths. GrowCast does not mount the project root; the operator snapshot is `data/compose.plugins.generated.yml`.

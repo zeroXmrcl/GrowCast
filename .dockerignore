@@ -24,3 +24,4 @@ todo.md
 qodana.yaml
 lighthouse-seo.json
 tsconfig.tsbuildinfo
+github-actions-deploy*

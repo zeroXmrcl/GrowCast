@@ -24,6 +24,80 @@ function u32(value: number): Buffer {
     return buf;
 }
 
+export function zipStoreName(name: string): Buffer {
+    return Buffer.from(name.replace(/\\/g, "/"), "utf8");
+}
+
+export function zipStoreDosDateTime(now = new Date()): {time: number; date: number} {
+    return dosDateTime(now);
+}
+
+export function zipStoreLocalHeader(
+    name: Buffer,
+    crc: number,
+    size: number,
+    time: number,
+    date: number,
+): Buffer {
+    return Buffer.concat([
+        Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+        u16(20),
+        u16(0),
+        u16(0),
+        u16(time),
+        u16(date),
+        u32(crc),
+        u32(size),
+        u32(size),
+        u16(name.length),
+        u16(0),
+        name,
+    ]);
+}
+
+export function zipStoreCentralHeader(
+    name: Buffer,
+    crc: number,
+    size: number,
+    offset: number,
+    time: number,
+    date: number,
+): Buffer {
+    return Buffer.concat([
+        Buffer.from([0x50, 0x4b, 0x01, 0x02]),
+        u16(20),
+        u16(20),
+        u16(0),
+        u16(0),
+        u16(time),
+        u16(date),
+        u32(crc),
+        u32(size),
+        u32(size),
+        u16(name.length),
+        u16(0),
+        u16(0),
+        u16(0),
+        u16(0),
+        u32(0),
+        u32(offset),
+        name,
+    ]);
+}
+
+export function zipStoreEnd(entryCount: number, centralSize: number, centralOffset: number): Buffer {
+    return Buffer.concat([
+        Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+        u16(0),
+        u16(0),
+        u16(entryCount),
+        u16(entryCount),
+        u32(centralSize),
+        u32(centralOffset),
+        u16(0),
+    ]);
+}
+
 /**
  * Uncompressed ZIP (STORE). Enough for archive downloads without extra deps.
  */

@@ -87,12 +87,41 @@ export function stripEngineVersion(pathname) {
 }
 
 export function parseQuery(search) {
-    const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+    const raw = typeof search === "string" && search.startsWith("?") ? search.slice(1) : (search ?? "");
+    const pairs = [];
+    const seen = new Set();
+    if (raw) {
+        for (const part of String(raw).split("&")) {
+            if (!part) {
+                continue;
+            }
+            const eq = part.indexOf("=");
+            const rawKey = eq === -1 ? part : part.slice(0, eq);
+            const rawValue = eq === -1 ? "" : part.slice(eq + 1);
+            let key;
+            let value;
+            try {
+                key = decodeURIComponent(rawKey.replace(/\+/g, " "));
+                value = decodeURIComponent(rawValue.replace(/\+/g, " "));
+            } catch {
+                return {ok: false, reason: "invalid query parameter", status: 400};
+            }
+            const folded = key.toLowerCase();
+            if (seen.has(folded)) {
+                return {ok: false, reason: "repeated query parameter", status: 400};
+            }
+            seen.add(folded);
+            pairs.push([key, value]);
+        }
+    }
+    const params = new URLSearchParams();
     const out = {};
-    for (const [key, value] of params.entries()) {
+    for (const [key, value] of pairs) {
+        params.append(key, value);
         out[key] = value;
     }
-    return out;
+    const encoded = params.toString();
+    return {ok: true, value: out, search: encoded ? `?${encoded}` : ""};
 }
 
 export function defaultImageAllowlist(env = process.env) {
@@ -168,17 +197,21 @@ export function bindAllowed(bind, pluginId, env = process.env) {
 export function networkModeAllowed(mode, env = process.env) {
     const value = (mode ?? "").trim();
     const folded = value.toLowerCase();
-    if (!value || folded === "default" || folded === "bridge") {
-        return true;
-    }
     if (folded === "host" || folded === "none" || folded.startsWith("container:") || folded.startsWith("ns:")) {
         return false;
     }
     const expected = (env.GROWCAST_PLUGIN_NETWORK ?? "").trim();
-    if (expected && value === expected) {
+    if (expected) {
+        return value === expected;
+    }
+    if (!value || folded === "default" || folded === "bridge") {
         return true;
     }
     return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) && folded !== "host";
+}
+
+export function userValueAllowed(user) {
+    return typeof user === "string" && /^[1-9]\d{0,9}:[1-9]\d{0,9}$/.test(user);
 }
 
 export function containerLabeled(inspect) {
@@ -525,12 +558,10 @@ export function normalizeCreateBody(body, env = process.env) {
         return {ok: false, reason: "image is not on the plugin allowlist"};
     }
     out.Image = top.value.Image.trim();
-    if (top.value.User !== undefined) {
-        if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64) {
-            return {ok: false, reason: "invalid User"};
-        }
-        out.User = top.value.User;
+    if (typeof top.value.User !== "string" || top.value.User.includes("\0") || top.value.User.length > 64 || !userValueAllowed(top.value.User)) {
+        return {ok: false, reason: "invalid User"};
     }
+    out.User = top.value.User;
     if (top.value.Env !== undefined) {
         const env = stringList(top.value.Env, "Env");
         if (!env.ok) {
@@ -580,6 +611,14 @@ export function normalizeCreateBody(body, env = process.env) {
         return {ok: false, reason: "named volumes are not allowed"};
     }
     if (top.value.NetworkingConfig !== undefined && !emptyOrAbsent(top.value.NetworkingConfig)) {
+        const endpoints = isObject(top.value.NetworkingConfig) ? top.value.NetworkingConfig.EndpointsConfig : undefined;
+        if (isObject(endpoints)) {
+            for (const networkName of Object.keys(endpoints)) {
+                if (!networkModeAllowed(networkName, env)) {
+                    return {ok: false, reason: "network mode is not allowed"};
+                }
+            }
+        }
         return {ok: false, reason: "NetworkingConfig is not allowed"};
     }
     if (top.value.HostConfig === undefined) {
@@ -728,8 +767,11 @@ export async function authorizeDockerRequest(request, ctx = {}) {
     const env = ctx.env ?? process.env;
     const method = request.method.toUpperCase();
     const pathname = stripEngineVersion(request.pathname);
-    const search = request.search ?? "";
-    const query = parseQuery(search);
+    const parsedQuery = request.queryResult ?? parseQuery(request.search ?? "");
+    if (!parsedQuery.ok) {
+        return {allow: false, reason: parsedQuery.reason, status: 400};
+    }
+    const query = parsedQuery.value;
 
     if (method === "GET" && (pathname === "/_ping" || pathname === "/version")) {
         return allow("ping");
