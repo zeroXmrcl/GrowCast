@@ -31,6 +31,9 @@ export async function generateMetadata(): Promise<Metadata> {
     return {
         title: copy.title,
         ...(metadataBase ? {metadataBase} : {}),
+        appleWebApp: {
+            title: "GrowCast",
+        },
         openGraph: {
             title: copy.title,
             siteName: "GrowCast",
